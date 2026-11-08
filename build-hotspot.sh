@@ -42,7 +42,7 @@ DEVICE_IP="${DEVICE_IP:-192.168.2.15}"
 device_reachable() {
     local out
     out="$(SSH_AUTH_SOCK="" ssh -F /dev/null -o BatchMode=yes -o PreferredAuthentications=none \
-                -o ConnectTimeout=5 -o StrictHostKeyChecking=no "defaultuser@$DEVICE_IP" 2>&1)"
+                -o ConnectTimeout=5 -o StrictHostKeyChecking=no "defaultuser@$DEVICE_IP" 2>&1 || true)"
     case "$out" in
         *"Permission denied"*|*"no authentication"*|*"No supported authentication"*) return 0 ;;
         *) echo "$out"; return 1 ;;

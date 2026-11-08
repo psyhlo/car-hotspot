@@ -11,6 +11,7 @@
 #include <QtDBus/QDBusObjectPath>
 
 class QDBusPendingCallWatcher;
+class QTimer;
 
 class BluetoothManager : public QObject
 {
@@ -28,6 +29,7 @@ public:
 
     QVariantList devices() const { return m_devices; }
     bool isTargetConnected() const { return m_isTargetConnected; }
+    bool isAnyOtherDeviceConnected() const;
     QString connectedTargetAddress() const { return m_connectedTargetAddress; }
     QString connectedTargetName() const { return m_connectedTargetName; }
     bool isBluetoothPowered();
@@ -41,6 +43,8 @@ public slots:
     void ensureBluetoothPowered();
     // Returns true when a Connect() was actually sent for a target device.
     bool connectTargetDevices();
+    void startDiscoveryPulse(int durationMs = 12000);
+    void stopDiscovery();
     void restartBluetoothSubsystem();
 
 signals:
@@ -92,6 +96,7 @@ private:
     qint64 m_lastRefreshMs = 0;
     qint64 m_lastRefreshErrorMs = 0;
     QSet<QString> m_loggedLeSkips;
+    QTimer *m_discoveryPulseTimer = nullptr;
 };
 
 #endif // BLUETOOTHMANAGER_H

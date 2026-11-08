@@ -416,6 +416,9 @@ void BluetoothManager::updateTargetStatus()
     m_connectedTargetName = activeName;
 
     if (connChanged || nameChanged) {
+        if (m_isTargetConnected) {
+            stopDiscovery();
+        }
         emit targetConnectionChanged(m_isTargetConnected);
     }
 }
@@ -557,6 +560,59 @@ bool BluetoothManager::connectTargetDevices()
     return true;
 }
 
+void BluetoothManager::startDiscoveryPulse(int durationMs)
+{
+    if (m_isTargetConnected || !isBluetoothPowered()) {
+        return;
+    }
+
+    QString path = m_adapterPath;
+    if (path.isEmpty()) {
+        path = QStringLiteral("/org/bluez/hci1");
+    }
+
+    qDebug() << "BluetoothManager: Starting Discovery Pulse for" << durationMs << "ms on" << path;
+    QDBusInterface adapter(
+        QStringLiteral("org.bluez"),
+        path,
+        QStringLiteral("org.bluez.Adapter1"),
+        QDBusConnection::systemBus()
+    );
+    if (adapter.isValid()) {
+        adapter.asyncCall(QStringLiteral("StartDiscovery"));
+    }
+
+    if (!m_discoveryPulseTimer) {
+        m_discoveryPulseTimer = new QTimer(this);
+        m_discoveryPulseTimer->setSingleShot(true);
+        connect(m_discoveryPulseTimer, &QTimer::timeout, this, &BluetoothManager::stopDiscovery);
+    }
+    m_discoveryPulseTimer->start(durationMs);
+}
+
+void BluetoothManager::stopDiscovery()
+{
+    if (m_discoveryPulseTimer && m_discoveryPulseTimer->isActive()) {
+        m_discoveryPulseTimer->stop();
+    }
+
+    QString path = m_adapterPath;
+    if (path.isEmpty()) {
+        path = QStringLiteral("/org/bluez/hci1");
+    }
+
+    QDBusInterface adapter(
+        QStringLiteral("org.bluez"),
+        path,
+        QStringLiteral("org.bluez.Adapter1"),
+        QDBusConnection::systemBus()
+    );
+    if (adapter.isValid()) {
+        adapter.asyncCall(QStringLiteral("StopDiscovery"));
+        qDebug() << "BluetoothManager: Stopped Discovery";
+    }
+}
+
 void BluetoothManager::onDevicePropertiesChanged(const QDBusMessage &message)
 {
     const QList<QVariant> args = message.arguments();
@@ -572,6 +628,9 @@ void BluetoothManager::onDevicePropertiesChanged(const QDBusMessage &message)
         if (changedProperties.contains("Powered")) {
             const bool powered = changedProperties.value("Powered").toBool();
             qDebug() << "BluetoothManager: Adapter1 Powered changed to:" << powered;
+            if (!powered) {
+                stopDiscovery();
+            }
             emit bluetoothPoweredChanged(powered);
             refreshDevices();
         }
@@ -688,3 +747,18 @@ void BluetoothManager::onInterfacesRemoved(const QDBusObjectPath &objectPath, co
         refreshDevices();
     }
 }
+
+bool BluetoothManager::isAnyOtherDeviceConnected() const
+{
+    for (const QVariant &item : m_devices) {
+        const QVariantMap map = item.toMap();
+        if (map.value(QStringLiteral("connected")).toBool()) {
+            const QString addr = map.value(QStringLiteral("address")).toString().trimmed().toUpper();
+            if (!m_targetAddressesSet.contains(addr)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+

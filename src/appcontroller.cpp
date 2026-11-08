@@ -78,6 +78,8 @@ AppController::AppController(bool isDaemon, QObject *parent)
                 return;
             }
             resetAutoConnectBudget(true, tr("Bluetooth switched on"));
+            // Grace window: wait before triggering active car discovery pulse so other peripherals (headphones/watches) connect undisturbed
+            m_lastAutoConnectAttempt = QDateTime::currentMSecsSinceEpoch();
         } else {
             m_bluetoothPowerBaseline = false;
         }
@@ -334,8 +336,7 @@ void AppController::resetAutoConnectBudget(bool withLog, const QString &reason)
 {
     m_autoConnectAttemptsLeft = AUTO_CONNECT_ATTEMPTS_PER_CYCLE;
     m_autoConnectBackoffMs = AUTO_CONNECT_BASE_MS;
-    // Give car a grace period (15s) to initiate connection first if Bluetooth was freshly enabled
-    m_lastAutoConnectAttempt = QDateTime::currentMSecsSinceEpoch();
+    m_lastAutoConnectAttempt = 0; // Allow immediate discovery pulse so car finds wide-awake radio
     m_autoConnectBudgetLogged = false;
     m_autoConnectBudgetSpentMs = 0;
     // Only a signal that the car is really present reaches here (Bluetooth power, a real
@@ -346,9 +347,8 @@ void AppController::resetAutoConnectBudget(bool withLog, const QString &reason)
     // Only the process that owns the automation writes to the shared diagnostics log, so a
     // UI save does not duplicate the line the service would write.
     if (withLog && (m_isDaemon || !m_isDaemonActive) && !reason.isEmpty()) {
-        appendLog(QString("[%1] Car paging re-armed (%2, car given %3s grace)")
-                  .arg(QDateTime::currentDateTime().toString("hh:mm:ss"), reason)
-                  .arg(AUTO_CONNECT_BASE_MS / 1000));
+        appendLog(QString("[%1] Car connect re-armed (%2)")
+                  .arg(QDateTime::currentDateTime().toString("hh:mm:ss"), reason));
     }
 
     updatePollInterval();
@@ -387,6 +387,10 @@ void AppController::attemptCarConnect()
         return;
     }
     if (!m_bluetooth.isBluetoothPowered() || m_bluetooth.isTargetConnected()) {
+        return;
+    }
+    // If another Bluetooth peripheral is already connected (e.g. headphones, speaker), don't disrupt it
+    if (m_bluetooth.isAnyOtherDeviceConnected()) {
         return;
     }
 
@@ -446,35 +450,43 @@ void AppController::attemptCarConnect()
                                   static_cast<qint64>(AUTO_CONNECT_BACKOFF_MAX_MS));
 
     if (logging) {
-        appendLog(QString("[%1] Paging %2 (attempt %3/%4 this cycle, radio duty ~10s)")
+        appendLog(QString("[%1] Active scan pulse for %2 (attempt %3/%4, pulse ~12s)")
                   .arg(QDateTime::currentDateTime().toString("hh:mm:ss"), carLabel)
                   .arg(AUTO_CONNECT_ATTEMPTS_PER_CYCLE - m_autoConnectAttemptsLeft + 1)
                   .arg(AUTO_CONNECT_ATTEMPTS_PER_CYCLE));
     }
 
-    // Consume the budget only for a page that was really sent - a target BlueZ has not
-    // reported yet must not burn the attempts of a car that is merely out of range.
-    if (m_bluetooth.connectTargetDevices()) {
-        m_autoConnectAttemptsLeft--;
-        if (m_autoConnectAttemptsLeft == 0) {
-            m_autoConnectBudgetSpentMs = QDateTime::currentMSecsSinceEpoch();
-            // This burst found no car: widen the quiet window (see the ladder above).
-            m_autoConnectEmptyBursts++;
-            if (m_autoConnectEmptyBursts <= 1) {
-                m_autoConnectRearmMs = AUTO_CONNECT_REARM_MS;
-            } else if (m_autoConnectEmptyBursts == 2) {
-                m_autoConnectRearmMs = AUTO_CONNECT_REARM_HOUR_MS;
-            } else {
-                m_autoConnectRearmMs = AUTO_CONNECT_REARM_MAX_MS;
-            }
-            if (!m_autoConnectBudgetLogged && logging) {
-                m_autoConnectBudgetLogged = true;
-                appendLog(QString("[%1] Car paging stopped after %2 attempts - waiting for BlueZ"
-                                  " to report the car, next manual attempt in %3 min")
-                          .arg(QDateTime::currentDateTime().toString("hh:mm:ss"))
-                          .arg(AUTO_CONNECT_ATTEMPTS_PER_CYCLE)
-                          .arg(m_autoConnectRearmMs / 60000));
-            }
+    // Start discovery pulse: wakes baseband into continuous high-duty scan (exactly like opening
+    // Bluetooth Settings), allowing the car's incoming connection to establish instantly.
+    m_bluetooth.startDiscoveryPulse(12000);
+
+    // After 4s of active scanning, if the car has not connected incoming,
+    // also attempt a proactive Connect() via BlueZ.
+    QTimer::singleShot(4000, this, [this]() {
+        if (!m_bluetooth.isTargetConnected() && m_bluetooth.isBluetoothPowered()) {
+            m_bluetooth.connectTargetDevices();
+        }
+    });
+
+    m_autoConnectAttemptsLeft--;
+    if (m_autoConnectAttemptsLeft == 0) {
+        m_autoConnectBudgetSpentMs = QDateTime::currentMSecsSinceEpoch();
+        // This burst found no car: widen the quiet window (see the ladder above).
+        m_autoConnectEmptyBursts++;
+        if (m_autoConnectEmptyBursts <= 1) {
+            m_autoConnectRearmMs = AUTO_CONNECT_REARM_MS;
+        } else if (m_autoConnectEmptyBursts == 2) {
+            m_autoConnectRearmMs = AUTO_CONNECT_REARM_HOUR_MS;
+        } else {
+            m_autoConnectRearmMs = AUTO_CONNECT_REARM_MAX_MS;
+        }
+        if (!m_autoConnectBudgetLogged && logging) {
+            m_autoConnectBudgetLogged = true;
+            appendLog(QString("[%1] Car scan pulse stopped after %2 attempts - waiting for BlueZ"
+                              " to report the car, next automatic attempt in %3 min")
+                      .arg(QDateTime::currentDateTime().toString("hh:mm:ss"))
+                      .arg(AUTO_CONNECT_ATTEMPTS_PER_CYCLE)
+                      .arg(m_autoConnectRearmMs / 60000));
         }
     }
 }

@@ -1,6 +1,6 @@
 Name:       harbour-carhotspot
 Summary:    Car Hotspot for Sailfish OS
-Version:    0.5.0
+Version:    0.5.1
 Release:    1
 License:    GPLv3
 URL:        https://github.com/psyhlo/car-hotspot
@@ -170,7 +170,15 @@ exit 0
 %endif
 
 %changelog
+* Sun Nov 08 2026 Milen <milen@github.com> - 0.5.1-1
+- Implement active Bluetooth discovery pulse (12s scan) on car reconnect triggers, charger attach, and display wake to wake baseband and reliably capture short page bursts from car kits (e.g. CAR MA7)
+- Follow up discovery pulse with proactive connection retry if car has not completed incoming connection
+- Fix Bluetooth stack synchronization to prevent reconnection drops
+
 * Sun Nov 08 2026 Milen <milen@github.com> - 0.5.0-1
+- Active Bluetooth Discovery Pulse: Automatically triggers a short high-duty scan pulse when waking,
+  powering on Bluetooth, or connecting charger, replicating the exact behavior of opening Bluetooth
+  Settings so car kits connect instantly in the background without opening any menus
 - Auto-Trust for paired devices: Automatically ensure all paired Bluetooth devices
   (headphones, car kits, speakers) have Trusted=true in BlueZ, permanently fixing the
   Sailfish OS bug where paired headphones reject incoming reconnections without prompting
