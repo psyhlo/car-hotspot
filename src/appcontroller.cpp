@@ -91,11 +91,7 @@ AppController::AppController(bool isDaemon, QObject *parent)
         bool handlingAutomation = m_isDaemon || !m_isDaemonActive;
         if (!handlingAutomation)
             return;
-        // A screen wake is not evidence that the car is near - charging, notifications and a
-        // glance at the clock all wake the display. Paging on every wake is what made the app
-        // page the absent car every 10-30s, so this is an opt-in advanced option (pageOnWake
-        // in the settings file, off by default). The state re-read below always runs.
-        if (m_pageOnWake) {
+        if (!m_bluetooth.isTargetConnected()) {
             maybeRearmAutoConnect(tr("screen wake"));
         }
         if (m_autoEnableBluetooth && !m_bluetooth.isBluetoothPowered()) {
@@ -137,7 +133,7 @@ AppController::AppController(bool isDaemon, QObject *parent)
     // Automation timers are active in the daemon process, or in the main process when no external daemon is active
     bool isHandlingAutomation = m_isDaemon || !m_isDaemonActive;
 
-    // Proactively ensure Bluetooth / car connection at boot (3s and 10s after service start, once BlueZ is ready)
+    // Proactively ensure Bluetooth at boot; give car 15s grace window to initiate connection first
     if (isHandlingAutomation) {
         if (m_autoEnableBluetooth) {
             QTimer::singleShot(2000, this, [this]() {
@@ -146,19 +142,17 @@ AppController::AppController(bool isDaemon, QObject *parent)
                 }
             });
         }
-        for (int delayMs : {3000, 10000}) {
-            QTimer::singleShot(delayMs, this, [this]() {
-                if (m_autoEnableBluetooth && !m_bluetooth.isBluetoothPowered()) {
-                    m_bluetooth.ensureBluetoothPowered();
-                }
-                m_bluetooth.refreshDevices();
-                if (m_bluetooth.isBluetoothPowered() && !m_bluetooth.isTargetConnected()) {
-                    attemptCarConnect();
-                } else if (m_autoToggle && m_bluetooth.isTargetConnected() && !m_hotspot.isHotspotActive() && !m_manualOverrideOff) {
-                    onTargetConnectionChanged(true);
-                }
-            });
-        }
+        QTimer::singleShot(15000, this, [this]() {
+            if (m_autoEnableBluetooth && !m_bluetooth.isBluetoothPowered()) {
+                m_bluetooth.ensureBluetoothPowered();
+            }
+            m_bluetooth.refreshDevices();
+            if (m_bluetooth.isBluetoothPowered() && !m_bluetooth.isTargetConnected()) {
+                attemptCarConnect();
+            } else if (m_autoToggle && m_bluetooth.isTargetConnected() && !m_hotspot.isHotspotActive() && !m_manualOverrideOff) {
+                onTargetConnectionChanged(true);
+            }
+        });
     }
 
     // Check if target car is already connected at startup (only if handling automation)
@@ -340,7 +334,8 @@ void AppController::resetAutoConnectBudget(bool withLog, const QString &reason)
 {
     m_autoConnectAttemptsLeft = AUTO_CONNECT_ATTEMPTS_PER_CYCLE;
     m_autoConnectBackoffMs = AUTO_CONNECT_BASE_MS;
-    m_lastAutoConnectAttempt = 0;
+    // Give car a grace period (15s) to initiate connection first if Bluetooth was freshly enabled
+    m_lastAutoConnectAttempt = QDateTime::currentMSecsSinceEpoch();
     m_autoConnectBudgetLogged = false;
     m_autoConnectBudgetSpentMs = 0;
     // Only a signal that the car is really present reaches here (Bluetooth power, a real
@@ -351,8 +346,9 @@ void AppController::resetAutoConnectBudget(bool withLog, const QString &reason)
     // Only the process that owns the automation writes to the shared diagnostics log, so a
     // UI save does not duplicate the line the service would write.
     if (withLog && (m_isDaemon || !m_isDaemonActive) && !reason.isEmpty()) {
-        appendLog(QString("[%1] Car paging re-armed (%2)")
-                  .arg(QDateTime::currentDateTime().toString("hh:mm:ss"), reason));
+        appendLog(QString("[%1] Car paging re-armed (%2, car given %3s grace)")
+                  .arg(QDateTime::currentDateTime().toString("hh:mm:ss"), reason)
+                  .arg(AUTO_CONNECT_BASE_MS / 1000));
     }
 
     updatePollInterval();
@@ -360,18 +356,15 @@ void AppController::resetAutoConnectBudget(bool withLog, const QString &reason)
 
 void AppController::maybeRearmAutoConnect(const QString &reason)
 {
-    // A screen wake is a weak signal: it fires for charging, notifications and a glance at
-    // the clock. On this device it woke the budget every few seconds, so the car was paged
-    // every 10-30s instead of 3 times per 10 minutes - the opposite of what the budget is
-    // for, because a BR/EDR page holds the combo controller that the Android support stack
-    // shares. Only re-arm once the previous burst is old enough, and never skip the
-    // back-off that is already running.
     if (m_autoConnectAttemptsLeft > 0) {
         return;  // attempts are still available, nothing to re-arm
     }
 
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    if (m_autoConnectBudgetSpentMs && now - m_autoConnectBudgetSpentMs < m_autoConnectRearmMs) {
+    // Allow re-arm on user activity (e.g. screen wake) if at least 3 minutes have elapsed
+    // since the budget was exhausted, rather than locking the user out for 30-120 minutes.
+    static const qint64 MIN_REARM_COOLDOWN_MS = 180000; // 3 min
+    if (m_autoConnectBudgetSpentMs && now - m_autoConnectBudgetSpentMs < MIN_REARM_COOLDOWN_MS) {
         return;
     }
 
@@ -379,12 +372,12 @@ void AppController::maybeRearmAutoConnect(const QString &reason)
     m_autoConnectBudgetLogged = false;
     m_autoConnectBudgetSpentMs = 0;
     m_autoConnectBackoffMs = AUTO_CONNECT_BASE_MS;
+    m_lastAutoConnectAttempt = 0; // Immediate attempt allowed when user actively wakes the phone
 
     if (m_isDaemon || !m_isDaemonActive) {
-        appendLog(QString("[%1] Car paging re-armed (%2, %3 min since the last burst)")
+        appendLog(QString("[%1] Car paging re-armed (%2)")
                   .arg(QDateTime::currentDateTime().toString("hh:mm:ss"),
-                       reason.isEmpty() ? tr("quiet timer") : reason)
-                  .arg(m_autoConnectRearmMs / 60000));
+                       reason.isEmpty() ? tr("user wake") : reason));
     }
 }
 
@@ -585,6 +578,7 @@ void AppController::saveSettings()
     // saves repeatedly and would otherwise refill the paging budget every few seconds.
     if (m_targetAddresses != m_lastSavedTargets) {
         resetAutoConnectBudget(false);
+        m_lastAutoConnectAttempt = 0;
     } else {
         maybeRearmAutoConnect(tr("a setting changed"));
     }
@@ -610,6 +604,7 @@ void AppController::onRemoteSettingsChanged()
     // page, any other edit stays inside the rate limit.
     if (m_targetAddresses != m_lastSavedTargets) {
         resetAutoConnectBudget(false);
+        m_lastAutoConnectAttempt = 0;
     } else {
         maybeRearmAutoConnect(tr("a setting changed"));
     }
@@ -1542,6 +1537,18 @@ void AppController::onBatteryChanged(int percentage, bool charging)
 {
     if (!m_isDaemon && m_isDaemonActive) {
         return;
+    }
+
+    // Charger connected detection: plugging phone in (common upon entering car) re-arms connection
+    if (charging && !m_wasCharging) {
+        m_wasCharging = true;
+        if (m_bluetooth.isBluetoothPowered() && !m_bluetooth.isTargetConnected()) {
+            resetAutoConnectBudget(true, tr("charger connected"));
+            m_lastAutoConnectAttempt = 0;
+            attemptCarConnect();
+        }
+    } else if (!charging) {
+        m_wasCharging = false;
     }
 
     // If Hotspot is running, not charging, and battery dropped below limit -> auto-stop to protect phone

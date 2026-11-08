@@ -1,6 +1,6 @@
 Name:       harbour-carhotspot
 Summary:    Car Hotspot for Sailfish OS
-Version:    0.4.6.1
+Version:    0.5.0
 Release:    1
 License:    GPLv3
 URL:        https://github.com/psyhlo/car-hotspot
@@ -170,6 +170,15 @@ exit 0
 %endif
 
 %changelog
+* Sun Nov 08 2026 Milen <milen@github.com> - 0.5.0-1
+- Auto-Trust for paired devices: Automatically ensure all paired Bluetooth devices
+  (headphones, car kits, speakers) have Trusted=true in BlueZ, permanently fixing the
+  Sailfish OS bug where paired headphones reject incoming reconnections without prompting
+- Bluetooth collision prevention: Removed aggressive immediate paging upon Bluetooth power-on,
+  giving car kits a 15-second grace period to connect cleanly on their own without page collisions
+- Smart re-arming on charger & display wake: Automatically re-arms car auto-connect when
+  plugging into car charger or on user activity (with rate limiting), eliminating deadlocks
+
 * Thu Oct 29 2026 Milen <milen@github.com> - 0.4.6.1-1
 - Paging is now a fallback instead of a monitoring strategy: a car kit that is switched on
   connects to the phone by itself and BlueZ reports org.bluez.Device1.Connected over D-Bus,

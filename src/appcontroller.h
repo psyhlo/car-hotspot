@@ -241,6 +241,7 @@ private:
     // Off by default because a screen wake is not evidence that the car is near.
     bool m_pageOnWake = false;
     bool m_bluetoothPowerBaseline = false;
+    bool m_wasCharging = false;
     qint64 m_serviceHandoffUntilMs = 0;
     bool m_manualOverrideOff = false;
 

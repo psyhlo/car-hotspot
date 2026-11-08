@@ -292,10 +292,6 @@ void BluetoothManager::parseManagedObjects(const QDBusMessage &reply)
                     if (m_lastKnownPowered != poweredNow) {
                         m_lastKnownPowered = poweredNow;
                         emit bluetoothPoweredChanged(poweredNow);
-                        if (poweredNow && !m_isTargetConnected) {
-                            m_reconnectAttemptsLeft = 2;
-                            QTimer::singleShot(2000, this, &BluetoothManager::connectTargetDevices);
-                        }
                     }
                 }
             }
@@ -303,12 +299,32 @@ void BluetoothManager::parseManagedObjects(const QDBusMessage &reply)
             if (interfaces.contains("org.bluez.Device1")) {
                 const QVariantMap props = interfaces.value("org.bluez.Device1");
                 QString addr = props.value("Address").toString().trimmed().toUpper();
+                bool isPaired = props.value("Paired", false).toBool();
+                bool isTrusted = props.value("Trusted", false).toBool();
+
+                // Auto-Trust: If device is paired but not trusted, mark it as Trusted.
+                // This resolves the notorious Sailfish OS bug where paired headphones and car kits
+                // are rejected on incoming reconnection attempts without user prompting.
+                if (isPaired && !isTrusted) {
+                    QDBusInterface dev(
+                        "org.bluez",
+                        path.path(),
+                        "org.freedesktop.DBus.Properties",
+                        QDBusConnection::systemBus()
+                    );
+                    if (dev.isValid()) {
+                        dev.asyncCall("Set", "org.bluez.Device1", "Trusted", QVariant::fromValue(QDBusVariant(true)));
+                        qDebug() << "BluetoothManager: Auto-set Trusted=true for paired device:" << addr;
+                    }
+                }
+
                 QVariantMap item;
                 item["path"] = path.path();
                 item["address"] = addr;
                 item["name"] = props.value("Alias", props.value("Name", addr)).toString();
                 item["connected"] = props.value("Connected", false).toBool();
-                item["paired"] = props.value("Paired", false).toBool();
+                item["paired"] = isPaired;
+                item["trusted"] = isTrusted || isPaired;
                 item["selected"] = m_targetAddressesSet.contains(addr);
                 item["icon"] = props.value("Icon", QString()).toString();
                 QStringList allowedModes;
@@ -429,9 +445,6 @@ void BluetoothManager::restartBluetoothSubsystem()
         emit bluetoothPoweredChanged(isBluetoothPowered());
         m_isRestartingBluetooth = false;
         emit restartingBluetoothChanged(false);
-        if (isBluetoothPowered() && !m_isTargetConnected) {
-            connectTargetDevices();
-        }
     });
 }
 
@@ -561,18 +574,28 @@ void BluetoothManager::onDevicePropertiesChanged(const QDBusMessage &message)
             qDebug() << "BluetoothManager: Adapter1 Powered changed to:" << powered;
             emit bluetoothPoweredChanged(powered);
             refreshDevices();
-            if (powered) {
-                // Adapter transitioned to Powered ON. BlueZ needs ~2.5s to register profiles.
-                // Then attempt to proactively connect to paired car device(s).
-                m_reconnectAttemptsLeft = 2;
-                QTimer::singleShot(2500, this, &BluetoothManager::connectTargetDevices);
-            }
         }
         return;
     }
 
     if (interface != QLatin1String("org.bluez.Device1")) {
         return;
+    }
+
+    // Auto-Trust on pairing events
+    if (changedProperties.contains("Paired") && changedProperties.value("Paired").toBool()) {
+        if (!changedProperties.value("Trusted", false).toBool()) {
+            QDBusInterface dev(
+                "org.bluez",
+                message.path(),
+                "org.freedesktop.DBus.Properties",
+                QDBusConnection::systemBus()
+            );
+            if (dev.isValid()) {
+                dev.asyncCall("Set", "org.bluez.Device1", "Trusted", QVariant::fromValue(QDBusVariant(true)));
+                qDebug() << "BluetoothManager: Auto-set Trusted=true on newly paired device:" << message.path();
+            }
+        }
     }
 
     // The car connecting on its own shows up here, and this payload already carries the new
