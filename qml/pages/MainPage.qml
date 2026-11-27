@@ -261,8 +261,8 @@ Page {
                 stepSize: 1
                 value: appController.stopDelayMinutes
                 valueText: value === 0 ? qsTr("Instantly") : qsTr("%1 min").arg(value)
-                onValueChanged: {
-                    if (appController.stopDelayMinutes !== value) {
+                onDownChanged: {
+                    if (!down && appController.stopDelayMinutes !== value) {
                         appController.stopDelayMinutes = value
                     }
                 }
@@ -287,8 +287,8 @@ Page {
                 stepSize: 5
                 value: appController.minBatteryLevel
                 valueText: value + "%"
-                onValueChanged: {
-                    if (appController.minBatteryLevel !== value) {
+                onDownChanged: {
+                    if (!down && appController.minBatteryLevel !== value) {
                         appController.minBatteryLevel = value
                     }
                 }
@@ -414,10 +414,11 @@ Page {
                                         font.bold: true
                                         font.pixelSize: Theme.fontSizeSmall
                                         truncationMode: TruncationMode.Fade
-                                        width: Math.min(implicitWidth, parent.width - (modelData.connected ? 120 : 0))
+                                        width: Math.min(implicitWidth, Math.max(0, parent.width - (selectedConnBadge.visible ? selectedConnBadge.width + Theme.paddingSmall : 0)))
                                     }
 
                                     Label {
+                                        id: selectedConnBadge
                                         visible: modelData.connected
                                         text: qsTr("[connected]")
                                         color: "#00FF66"
@@ -578,10 +579,11 @@ Page {
                                     color: isSelected ? Theme.highlightColor : Theme.primaryColor
                                     font.bold: isSelected
                                     truncationMode: TruncationMode.Fade
-                                    width: parent.width - (modelData.connected ? 130 : 0) - (isSelected ? 85 : 0) - Theme.paddingSmall * 2
+                                    width: Math.max(0, parent.width - (carBadge.visible ? carBadge.width + Theme.paddingSmall : 0) - (pairedConnBadge.visible ? pairedConnBadge.width + Theme.paddingSmall : 0))
                                 }
 
                                 Label {
+                                    id: carBadge
                                     visible: isSelected
                                     text: qsTr("[CAR]")
                                     color: Theme.highlightColor
@@ -590,6 +592,7 @@ Page {
                                 }
 
                                 Label {
+                                    id: pairedConnBadge
                                     visible: modelData.connected
                                     text: qsTr("[connected]")
                                     color: "#00FF66"

@@ -5,8 +5,10 @@
 #include <QCoreApplication>
 #include <QTimer>
 #include <QDir>
+#ifdef CARHOTSPOT_DEV_SHOTS
 #include <QImage>
 #include <QSet>
+#endif
 #include <cstdio>
 #include "appcontroller.h"
 #include "carhotspotsettings.h"
@@ -124,6 +126,7 @@ int main(int argc, char *argv[])
     }
     view->show();
 
+#ifdef CARHOTSPOT_DEV_SHOTS
     // ---- Development aid for store screenshots ------------------------------------------
     // Nothing here is reachable from the UI, the D-Bus surface or a normal launch. Two entry
     // points:
@@ -232,6 +235,7 @@ int main(int argc, char *argv[])
         delete shotCfg;
         shotCfg = nullptr;
     }
+#endif
 
     return app->exec();
 }

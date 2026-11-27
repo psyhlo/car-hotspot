@@ -5,6 +5,8 @@
 #include <QVariant>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QTextStream>
 #include <QStandardPaths>
 #include <QTimer>
@@ -15,7 +17,6 @@
 #include <QtDBus/QDBusConnectionInterface>
 #include <QtDBus/QDBusVariant>
 #include <QtDBus/QDBusObjectPath>
-#include <QtDBus/QDBusInterface>
 #include <QtDBus/QDBusReply>
 #include <QDebug>
 
@@ -85,6 +86,8 @@ AppController::AppController(bool isDaemon, QObject *parent)
         }
         updatePollInterval();
     });
+    m_wasCharging = m_systemMonitor.isBatteryCharging();
+
     connect(&m_systemMonitor, &SystemMonitor::batteryChanged,
             this, &AppController::onBatteryChanged);
     connect(&m_systemMonitor, &SystemMonitor::roamingChanged,
@@ -93,18 +96,28 @@ AppController::AppController(bool isDaemon, QObject *parent)
         bool handlingAutomation = m_isDaemon || !m_isDaemonActive;
         if (!handlingAutomation)
             return;
-        if (!m_bluetooth.isTargetConnected()) {
-            maybeRearmAutoConnect(tr("screen wake"));
-        }
+
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
         if (m_autoEnableBluetooth && !m_bluetooth.isBluetoothPowered()) {
             m_bluetooth.ensureBluetoothPowered();
         }
-        m_bluetooth.refreshDevices();
-        m_hotspot.checkStatus();
-        m_lastHotspotCheck = QDateTime::currentMSecsSinceEpoch();
-        if (m_bluetooth.isBluetoothPowered() && !m_bluetooth.isTargetConnected()) {
-            attemptCarConnect();
-        } else if (m_autoToggle && m_bluetooth.isTargetConnected() && !m_hotspot.isHotspotActive() && !m_manualOverrideOff) {
+        if (now - m_lastBluetoothHeartbeatMs >= BLUETOOTH_HEARTBEAT_MS) {
+            m_lastBluetoothHeartbeatMs = now;
+            m_bluetooth.refreshDevices();
+        }
+        if (now - m_lastHotspotCheck >= HOTSPOT_CHECK_MS) {
+            m_lastHotspotCheck = now;
+            m_hotspot.checkStatus();
+        }
+        if (m_pageOnWake) {
+            if (!m_bluetooth.isTargetConnected()) {
+                maybeRearmAutoConnect(tr("screen wake"));
+            }
+            if (m_bluetooth.isBluetoothPowered() && !m_bluetooth.isTargetConnected()) {
+                attemptCarConnect();
+            }
+        }
+        if (m_autoToggle && m_bluetooth.isTargetConnected() && !m_hotspot.isHotspotActive() && !m_manualOverrideOff) {
             onTargetConnectionChanged(true);
         }
         updatePollInterval();
@@ -124,6 +137,12 @@ AppController::AppController(bool isDaemon, QObject *parent)
     });
 
     loadSettings();
+    hasSettingsFileChanged();
+
+    m_settingsWatcher = new QFileSystemWatcher(this);
+    m_settingsWatcher->addPath(QFileInfo(carhotspotSettingsFilePath()).absolutePath());
+    connect(m_settingsWatcher, &QFileSystemWatcher::directoryChanged,
+            this, &AppController::onSettingsDirChanged);
 
     // OpenRepos build: make sure the user service really runs when the user asked for
     // it (e.g. the unit was disabled while the setting was on). The Harbour build has no
@@ -222,37 +241,72 @@ AppController::AppController(bool isDaemon, QObject *parent)
                                                 QDBusConnection::ExportAllSlots);
 }
 
+bool AppController::hasSettingsFileChanged()
+{
+    const QFileInfo fi(carhotspotSettingsFilePath());
+    if (!fi.exists())
+        return false;
+    const QDateTime mtime = fi.lastModified();
+    if (m_lastIniMtime.isValid() && mtime == m_lastIniMtime)
+        return false;
+    m_lastIniMtime = mtime;
+    return true;
+}
+
+void AppController::checkPendingManualRequest()
+{
+    if (!m_isDaemon)
+        return;
+
+    QSettings pending(carhotspotSettingsFilePath(), QSettings::IniFormat);
+    const int request = pending.value(QStringLiteral("manualHotspotRequest"), -1).toInt();
+    const qint64 stamp = pending.value(QStringLiteral("manualHotspotRequestStamp"), 0).toLongLong();
+    if (request >= 0 && stamp > m_lastManualRequestStamp) {
+        m_lastManualRequestStamp = stamp;
+        pending.remove(QStringLiteral("manualHotspotRequest"));
+        pending.remove(QStringLiteral("manualHotspotRequestStamp"));
+        pending.sync();
+        hasSettingsFileChanged();
+        applyHotspotToggleLocally(request == 1);
+    }
+}
+
+void AppController::onSettingsDirChanged(const QString &path)
+{
+    Q_UNUSED(path);
+    if (!hasSettingsFileChanged())
+        return;
+
+    if (m_isDaemon) {
+        checkPendingManualRequest();
+        m_settings.sync();
+        loadSettings();
+        m_lastSettingsReload = QDateTime::currentMSecsSinceEpoch();
+    } else {
+        reloadSharedLog();
+    }
+}
+
 void AppController::pollTick()
 {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
 
     if (m_isDaemon) {
-        // The UI emits a `settingsChanged` signal on every change, so this is only a
-        // safety net for edits made while the service was asleep. No sync() here: the
-        // service flushes its own writes (activity log, Wi-Fi restore flag) explicitly,
-        // and a periodic sync could clobber newer values written by the UI.
-        if (now - m_lastSettingsReload >= SETTINGS_RELOAD_MS) {
-            m_lastSettingsReload = now;
-            loadSettings();
-        }
-
-        // Manual hotspot requests arrive through the shared settings file. The file lives in
-        // the Sailjail-whitelisted configuration directory, so both processes see it, and it
-        // works even when the D-Bus broadcast filter drops a signal (deep sleep, restart of
-        // the UI process, race with the service start). The signal is only a fast path.
-        QSettings pending(carhotspotSettingsFilePath(), QSettings::IniFormat);
-        const int request = pending.value(QStringLiteral("manualHotspotRequest"), -1).toInt();
-        const qint64 stamp = pending.value(QStringLiteral("manualHotspotRequestStamp"), 0).toLongLong();
-        if (request >= 0 && stamp > m_lastManualRequestStamp) {
-            m_lastManualRequestStamp = stamp;
-            pending.remove(QStringLiteral("manualHotspotRequest"));
-            pending.remove(QStringLiteral("manualHotspotRequestStamp"));
-            pending.sync();
-            applyHotspotToggleLocally(request == 1);
+        // Fallback safety net if QFileSystemWatcher missed an edit while asleep; only
+        // hits flash when the INI mtime actually changed.
+        if (hasSettingsFileChanged()) {
+            checkPendingManualRequest();
+            if (now - m_lastSettingsReload >= SETTINGS_RELOAD_MS) {
+                m_lastSettingsReload = now;
+                m_settings.sync();
+                loadSettings();
+            }
         }
     } else {
         checkDaemonStatus();
-        reloadSharedLog();
+        if (hasSettingsFileChanged()) {
+            reloadSharedLog();
+        }
     }
 
     // Short-circuits on m_isDaemon: the service is a QCoreApplication, and
@@ -361,9 +415,9 @@ void AppController::maybeRearmAutoConnect(const QString &reason)
     }
 
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    // Allow re-arm on user activity (e.g. screen wake) if at least 3 minutes have elapsed
-    // since the budget was exhausted, rather than locking the user out for 30-120 minutes.
-    static const qint64 MIN_REARM_COOLDOWN_MS = 180000; // 3 min
+    // Allow re-arm on user activity (e.g. screen wake when pageOnWake is enabled) only if
+    // at least 10 minutes have elapsed since the budget was exhausted.
+    static const qint64 MIN_REARM_COOLDOWN_MS = 600000; // 10 min
     if (m_autoConnectBudgetSpentMs && now - m_autoConnectBudgetSpentMs < MIN_REARM_COOLDOWN_MS) {
         return;
     }
@@ -450,20 +504,24 @@ void AppController::attemptCarConnect()
                                   static_cast<qint64>(AUTO_CONNECT_BACKOFF_MAX_MS));
 
     if (logging) {
-        appendLog(QString("[%1] Active scan pulse for %2 (attempt %3/%4, pulse ~12s)")
+        appendLog(QString("[%1] Active scan pulse for %2 (attempt %3/%4, pulse ~6s)")
                   .arg(QDateTime::currentDateTime().toString("hh:mm:ss"), carLabel)
                   .arg(AUTO_CONNECT_ATTEMPTS_PER_CYCLE - m_autoConnectAttemptsLeft + 1)
                   .arg(AUTO_CONNECT_ATTEMPTS_PER_CYCLE));
     }
 
-    // Start discovery pulse: wakes baseband into continuous high-duty scan (exactly like opening
-    // Bluetooth Settings), allowing the car's incoming connection to establish instantly.
-    m_bluetooth.startDiscoveryPulse(12000);
+    // Start short 6s discovery pulse to wake baseband, then after stopDiscovery() finishes
+    // (6.3s) initiate a proactive Connect() if the car did not connect on its own.
+    // Running Connect() after StopDiscovery avoids BlueZ radio contention.
+    m_bluetooth.startDiscoveryPulse(6000);
 
-    // After 4s of active scanning, if the car has not connected incoming,
-    // also attempt a proactive Connect() via BlueZ.
-    QTimer::singleShot(4000, this, [this]() {
-        if (!m_bluetooth.isTargetConnected() && m_bluetooth.isBluetoothPowered()) {
+    QTimer::singleShot(6300, this, [this]() {
+        if (m_autoToggle && !inServiceHandoff()
+                && !m_bluetooth.isTargetConnected()
+                && m_bluetooth.isBluetoothPowered()
+                && !m_bluetooth.isAnyOtherDeviceConnected()
+                && !m_hotspot.isHotspotActive()
+                && !m_hotspot.startPending()) {
             m_bluetooth.connectTargetDevices();
         }
     });
@@ -580,6 +638,7 @@ void AppController::saveSettings()
     m_settings.setValue("vibrateOnConnect", m_vibrateOnConnect);
     m_settings.setValue("manualHotspotOverrideOff", m_manualOverrideOff);
     m_settings.sync();
+    hasSettingsFileChanged();
 
     // Cross-process notification to the service. Method calls are filtered by Sailjail,
     // signals are not; the service also reloads settings periodically as a safety net.
@@ -609,12 +668,13 @@ void AppController::onRemoteSettingsChanged()
     // Same reason as onManualToggleRequested: ignore the signal emitted by this process.
     if (!m_isDaemon)
         return;
+    const QStringList previousTargets = m_lastSavedTargets;
     m_settings.sync();
     loadSettings();
     reloadSharedLog();
     // Same rule as in saveSettings(): only an actual car selection deserves an immediate
     // page, any other edit stays inside the rate limit.
-    if (m_targetAddresses != m_lastSavedTargets) {
+    if (m_targetAddresses != previousTargets) {
         resetAutoConnectBudget(false);
         m_lastAutoConnectAttempt = 0;
     } else {
@@ -840,25 +900,19 @@ bool AppController::controlUserService(bool enable)
     if (!isServiceBuild())
         return false;
 
-    QDBusInterface systemd(
-        "org.freedesktop.systemd1",
-        "/org/freedesktop/systemd1",
-        "org.freedesktop.systemd1.Manager",
-        QDBusConnection::sessionBus()
-    );
-
-    if (!systemd.isValid()) {
+    QDBusConnectionInterface *busIface = QDBusConnection::sessionBus().interface();
+    if (!busIface || !busIface->isServiceRegistered(QStringLiteral("org.freedesktop.systemd1"))) {
         qWarning() << "AppController: systemd user manager is not reachable";
         return false;
     }
 
     const QString unit = QStringLiteral("harbour-carhotspot.service");
 
-    auto managerCall = [&unit](const QString &method, const QList<QVariant> &args) {
+    auto managerCall = [](const QString &method, const QList<QVariant> &args) {
         QDBusMessage msg = QDBusMessage::createMethodCall(
-            "org.freedesktop.systemd1",
-            "/org/freedesktop/systemd1",
-            "org.freedesktop.systemd1.Manager",
+            QStringLiteral("org.freedesktop.systemd1"),
+            QStringLiteral("/org/freedesktop/systemd1"),
+            QStringLiteral("org.freedesktop.systemd1.Manager"),
             method
         );
         msg.setArguments(args);
@@ -874,14 +928,16 @@ bool AppController::controlUserService(bool enable)
 
     bool ok;
     if (enable) {
-        ok = managerCall("StartUnit",
+        managerCall(QStringLiteral("EnableUnitFiles"),
+                    QList<QVariant>() << QVariant(QStringList() << unit) << false << true);
+        managerCall(QStringLiteral("Reload"), QList<QVariant>());
+        ok = managerCall(QStringLiteral("StartUnit"),
                          QList<QVariant>() << unit << QStringLiteral("replace"));
-        // Persist it across reboots. Failing here is not fatal: the unit is running for
-        // this session and the log tells the user why.
-        managerCall("EnableUnit", QList<QVariant>() << unit);
     } else {
-        managerCall("DisableUnit", QList<QVariant>() << unit);
-        ok = managerCall("StopUnit",
+        managerCall(QStringLiteral("DisableUnitFiles"),
+                    QList<QVariant>() << QVariant(QStringList() << unit) << false);
+        managerCall(QStringLiteral("Reload"), QList<QVariant>());
+        ok = managerCall(QStringLiteral("StopUnit"),
                          QList<QVariant>() << unit << QStringLiteral("replace"));
     }
 
@@ -968,6 +1024,7 @@ void AppController::onRemoteLog(const QString &log)
     if (m_isDaemon || log.isEmpty())
         return;
     m_logStatus = log;
+    m_lastLogStamp = QDateTime::currentMSecsSinceEpoch();
     emit logStatusChanged(m_logStatus);
 }
 
@@ -1285,8 +1342,11 @@ void AppController::appendLog(const QString &text)
         m_logStatus = text;
     }
 
+    m_lastLogStamp = qMax(m_lastLogStamp + 1, QDateTime::currentMSecsSinceEpoch());
     m_settings.setValue("activityLog", m_logStatus);
+    m_settings.setValue("activityLogStamp", m_lastLogStamp);
     m_settings.sync();
+    hasSettingsFileChanged();
     emit logStatusChanged(m_logStatus);
 
     if (m_ipc) {
@@ -1300,17 +1360,6 @@ void AppController::appendLog(const QString &text)
     }
 }
 
-QString AppController::firstEntryTimestamp(const QString &log)
-{
-    // Log lines start with "[hh:mm:ss]"; compare them so that two processes writing the
-    // same shared log never overwrite each other's newer entries.
-    int start = log.indexOf('[');
-    int end = log.indexOf(']');
-    if (start < 0 || end <= start + 1)
-        return QString();
-    return log.mid(start + 1, end - start - 1);
-}
-
 void AppController::reloadSharedLog()
 {
     m_settings.sync();
@@ -1318,13 +1367,12 @@ void AppController::reloadSharedLog()
     if (diskLog.isEmpty() || m_logStatus == diskLog)
         return;
 
-    // Keep the local copy when its newest entry is not older than the one on disk.
-    QString local = firstEntryTimestamp(m_logStatus);
-    QString disk = firstEntryTimestamp(diskLog);
-    if (!local.isEmpty() && !disk.isEmpty() && local >= disk)
+    const qint64 diskStamp = m_settings.value("activityLogStamp", 0).toLongLong();
+    if (diskStamp > 0 && m_lastLogStamp > 0 && diskStamp <= m_lastLogStamp)
         return;
 
     m_logStatus = diskLog;
+    m_lastLogStamp = diskStamp;
     if (m_ipc) {
         m_ipc->setLog(m_logStatus);
     }
@@ -1357,14 +1405,14 @@ void AppController::triggerFeedback()
         if (!iface || !iface->isServiceRegistered("com.nokia.NonGraphicFeedback1.Backend"))
             return false;
 
-        QDBusInterface ngf("com.nokia.NonGraphicFeedback1.Backend",
-                           "/",
-                           "com.nokia.NonGraphicFeedback1.Backend",
-                           bus);
-        if (!ngf.isValid())
-            return false;
-
-        ngf.asyncCall("Play", QString("vibra"), QVariantMap());
+        QDBusMessage msg = QDBusMessage::createMethodCall(
+            QStringLiteral("com.nokia.NonGraphicFeedback1.Backend"),
+            QStringLiteral("/"),
+            QStringLiteral("com.nokia.NonGraphicFeedback1.Backend"),
+            QStringLiteral("Play")
+        );
+        msg << QStringLiteral("vibra") << QVariantMap();
+        bus.asyncCall(msg);
         return true;
     };
 
@@ -1388,16 +1436,14 @@ void AppController::ensureCellularConnected()
     QDBusConnection::sessionBus().asyncCall(connMsg);
 
     // 2. Enable cellular technology via ConnMan
-    QDBusInterface cellTech(
-        "net.connman",
-        "/net/connman/technology/cellular",
-        "net.connman.Technology",
-        QDBusConnection::systemBus()
+    QDBusMessage cellMsg = QDBusMessage::createMethodCall(
+        QStringLiteral("net.connman"),
+        QStringLiteral("/net/connman/technology/cellular"),
+        QStringLiteral("net.connman.Technology"),
+        QStringLiteral("SetProperty")
     );
-
-    if (cellTech.isValid()) {
-        cellTech.asyncCall("SetProperty", QString("Powered"), QVariant::fromValue(QDBusVariant(true)));
-    }
+    cellMsg << QStringLiteral("Powered") << QVariant::fromValue(QDBusVariant(true));
+    QDBusConnection::systemBus().asyncCall(cellMsg);
 }
 
 void AppController::onTargetConnectionChanged(bool connected)
@@ -1410,9 +1456,19 @@ void AppController::onTargetConnectionChanged(bool connected)
 
     QString timestamp = QDateTime::currentDateTime().toString("hh:mm:ss");
     QString activeName = connectedTargetName();
-    // A real connect/disconnect event proves the car is in range: stop backing off, and
-    // let the watchdog run fast while the (dis)connection sequence is being handled.
-    resetAutoConnectBudget(false);
+    if (connected) {
+        // A real connect event proves the car is in range: reset backoff so future cycles
+        // start fresh and let the watchdog run fast while active.
+        resetAutoConnectBudget(false);
+    } else {
+        // When leaving the car, mark the current scan burst as spent so we do NOT start
+        // scanning for the car 1 second after the grace timer turns the hotspot off.
+        m_autoConnectAttemptsLeft = 0;
+        m_autoConnectBudgetSpentMs = QDateTime::currentMSecsSinceEpoch();
+        m_autoConnectBudgetLogged = false;
+        m_autoConnectEmptyBursts = 1;
+        m_autoConnectRearmMs = AUTO_CONNECT_REARM_MS;
+    }
     updatePollInterval();
     if (!activeName.isEmpty()) {
         m_lastConnectedCarLabel = activeName;
@@ -1496,7 +1552,12 @@ void AppController::onDisconnectDebounceTimeout()
         return;
     }
 
-    m_manualOverrideOff = false;
+    if (m_manualOverrideOff) {
+        m_manualOverrideOff = false;
+        m_settings.setValue("manualHotspotOverrideOff", false);
+        m_settings.sync();
+        hasSettingsFileChanged();
+    }
     appendLog(QString("[%1] %2 disconnect confirmed.").arg(timestamp, carLabel));
 
     if (m_autoToggle && m_hotspot.isHotspotActive()) {
@@ -1552,9 +1613,16 @@ void AppController::onBatteryChanged(int percentage, bool charging)
     }
 
     // Charger connected detection: plugging phone in (common upon entering car) re-arms connection
+    // with a 3-minute cooldown to avoid flapping from USB power hiccups.
     if (charging && !m_wasCharging) {
         m_wasCharging = true;
-        if (m_bluetooth.isBluetoothPowered() && !m_bluetooth.isTargetConnected()) {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (m_autoToggle && !inServiceHandoff()
+                && m_bluetooth.isBluetoothPowered()
+                && !m_bluetooth.isTargetConnected()
+                && !m_bluetooth.isAnyOtherDeviceConnected()
+                && (now - m_lastChargerRearmMs >= 180000)) {
+            m_lastChargerRearmMs = now;
             resetAutoConnectBudget(true, tr("charger connected"));
             m_lastAutoConnectAttempt = 0;
             attemptCarConnect();

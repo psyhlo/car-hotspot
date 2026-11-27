@@ -72,6 +72,7 @@ private:
     static const int CONNECT_DEBOUNCE_MS = 8000;
     static const int POWER_READ_TIMEOUT_MS = 2000;
 
+    bool queryBluetoothPoweredDbus();
     void setAdapterPoweredDbus(bool powered);
     bool applyDeviceProperties(const QString &path, const QVariantMap &changed);
     void parseManagedObjects(const QDBusMessage &reply);
@@ -86,7 +87,10 @@ private:
     QString m_connectedTargetName;
     QString m_adapterPath;
     bool m_isRestartingBluetooth = false;
+    bool m_isBluetoothPowered = false;
+    bool m_powerStateKnown = false;
     bool m_lastKnownPowered = false;
+    bool m_discoveryActiveByUs = false;
     qint64 m_lastPowerOnAttempt = 0;
     qint64 m_lastConnectAttempt = 0;
     int m_reconnectAttemptsLeft = 0;
@@ -96,6 +100,7 @@ private:
     qint64 m_lastRefreshMs = 0;
     qint64 m_lastRefreshErrorMs = 0;
     QSet<QString> m_loggedLeSkips;
+    QSet<QString> m_trustAttemptedPaths;
     QTimer *m_discoveryPulseTimer = nullptr;
 };
 

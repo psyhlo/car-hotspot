@@ -2,6 +2,7 @@
 #define APPCONTROLLER_H
 
 #include <QObject>
+#include <QDateTime>
 #include <QSettings>
 
 #include "carhotspotsettings.h"
@@ -13,6 +14,7 @@
 #include "systemmonitor.h"
 
 class QEvent;
+class QFileSystemWatcher;
 
 class AppController : public QObject
 {
@@ -161,6 +163,7 @@ private slots:
     void onRemoteDaemonState(bool active);
     // timed cookie callback: the grace period elapsed while the device was asleep.
     void onTimedCookie(uint cookie);
+    void onSettingsDirChanged(const QString &path);
 
 private:
     void loadSettings();
@@ -173,7 +176,8 @@ private:
     void requestServiceHandoff(int milliseconds);
     bool inServiceHandoff() const;
     bool applyHotspotToggleLocally(bool active);
-    static QString firstEntryTimestamp(const QString &log);
+    bool hasSettingsFileChanged();
+    void checkPendingManualRequest();
     bool checkSafetyConditions(QString &reason);
     void pollTick();
     void updatePollInterval();
@@ -190,10 +194,10 @@ private:
     bool eventFilter(QObject *obj, QEvent *event) override;
 
     // Watchdog cadence: fast only while something is actually in flight, so an idle
-    // daemon wakes the CPU three times less often (D-Bus calls + flash reads otherwise
-    // run every 3s around the clock).
+    // daemon wakes the CPU much less often (BlueZ, ConnMan, MCE, oFono and timed are all
+    // signal-driven, and INI changes are watched via QFileSystemWatcher).
     static const int POLL_BUSY_MS = 3000;
-    static const int POLL_IDLE_MS = 10000;
+    static const int POLL_IDLE_MS = 60000;
     static const int SETTINGS_RELOAD_MS = 30000;
     static const int HOTSPOT_CHECK_MS = 60000;
     static const int AUTO_CONNECT_BASE_MS = 15000;
@@ -219,6 +223,8 @@ private:
     SystemMonitor m_systemMonitor;
     CarHotspotDBusAdapter *m_ipc = nullptr;
     QSettings m_settings;
+    QFileSystemWatcher *m_settingsWatcher = nullptr;
+    QDateTime m_lastIniMtime;
     QTimer *m_delayedStopTimer = nullptr;
     QTimer *m_disconnectDebounceTimer = nullptr;
     QTimer *m_pollTimer = nullptr;
@@ -228,6 +234,8 @@ private:
     qint64 m_lastAutoHotspotAttempt = 0;
     qint64 m_lastHotspotCheck = 0;
     qint64 m_lastManualRequestStamp = 0;
+    qint64 m_lastLogStamp = 0;
+    qint64 m_lastChargerRearmMs = 0;
     qint64 m_lastSettingsReload = 0;
     qint64 m_autoConnectBackoffMs = AUTO_CONNECT_BASE_MS;
     int m_autoConnectAttemptsLeft = AUTO_CONNECT_ATTEMPTS_PER_CYCLE;

@@ -2,6 +2,7 @@
 #define TIMEDDBUS_H
 
 #include <QDateTime>
+#include <QDebug>
 #include <QList>
 #include <QMap>
 #include <QObject>
@@ -198,7 +199,7 @@ inline uint scheduleWakeup(int seconds) {
 
     TimedEvent ev;
     ev.ticker = static_cast<int>(QDateTime::currentMSecsSinceEpoch() / 1000) + seconds;
-    ev.attr.txt.insert(QStringLiteral("APPLICATION"), QStringLiteral("harbour-carhotspot"));
+    ev.attr.txt.insert(QStringLiteral("APPLICATION"), QStringLiteral("carhotspot"));
     ev.attr.txt.insert(QStringLiteral("TITLE"), QStringLiteral("carhotspot_grace"));
     ev.flags = TIMED_EVENT_FLAG_MISSED_IF_OVERDUE | TIMED_EVENT_FLAG_WAKEUP
              | TIMED_EVENT_FLAG_KEEP_ALIVE;
@@ -217,8 +218,13 @@ inline uint scheduleWakeup(int seconds) {
 
     QDBusMessage reply = QDBusConnection::systemBus().call(msg);
     if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
-        return reply.arguments().first().toUInt();
+        const uint cookie = reply.arguments().first().toUInt();
+        if (cookie == 0) {
+            qWarning() << "TimedDbus: add_event returned cookie 0";
+        }
+        return cookie;
     }
+    qWarning() << "TimedDbus: add_event failed:" << reply.errorName() << reply.errorMessage();
     return 0;
 }
 

@@ -1,6 +1,8 @@
 #include "systemmonitor.h"
-#include <QtDBus/QDBusInterface>
 #include <QtDBus/QDBusReply>
+#include <QtDBus/QDBusArgument>
+#include <QtDBus/QDBusObjectPath>
+#include <QtDBus/QDBusVariant>
 #include <QFile>
 #include <QDir>
 #include <QTextStream>
@@ -69,44 +71,48 @@ void SystemMonitor::refreshStatus()
 void SystemMonitor::queryBattery()
 {
     // 1. Primary: Sailfish OS MCE via D-Bus (works inside Sailjail Base.permission)
-    QDBusInterface mce(
-        "com.nokia.mce",
-        "/com/nokia/mce/request",
-        "com.nokia.mce.request",
-        QDBusConnection::systemBus()
+    QDBusMessage levelMsg = QDBusMessage::createMethodCall(
+        QStringLiteral("com.nokia.mce"),
+        QStringLiteral("/com/nokia/mce/request"),
+        QStringLiteral("com.nokia.mce.request"),
+        QStringLiteral("get_battery_level")
     );
-
-    if (mce.isValid()) {
-        QDBusReply<int> levelReply = mce.call("get_battery_level");
-        QDBusReply<QString> chargerReply = mce.call("get_charger_state");
-        if (levelReply.isValid() && levelReply.value() >= 0 && levelReply.value() <= 100) {
-            m_batteryPercentage = levelReply.value();
-            if (chargerReply.isValid()) {
-                m_isCharging = (chargerReply.value() == QLatin1String("on"));
-            }
-            emit batteryChanged(m_batteryPercentage, m_isCharging);
-            return;
+    QDBusReply<int> levelReply = QDBusConnection::systemBus().call(levelMsg, QDBus::Block, 2000);
+    if (levelReply.isValid() && levelReply.value() >= 0 && levelReply.value() <= 100) {
+        m_batteryPercentage = levelReply.value();
+        QDBusMessage chargerMsg = QDBusMessage::createMethodCall(
+            QStringLiteral("com.nokia.mce"),
+            QStringLiteral("/com/nokia/mce/request"),
+            QStringLiteral("com.nokia.mce.request"),
+            QStringLiteral("get_charger_state")
+        );
+        QDBusReply<QString> chargerReply = QDBusConnection::systemBus().call(chargerMsg, QDBus::Block, 2000);
+        if (chargerReply.isValid()) {
+            m_isCharging = (chargerReply.value() == QLatin1String("on"));
         }
+        emit batteryChanged(m_batteryPercentage, m_isCharging);
+        return;
     }
 
     // 2. Fallback: UPower DisplayDevice via D-Bus
-    QDBusInterface upower(
-        "org.freedesktop.UPower",
-        "/org/freedesktop/UPower/devices/DisplayDevice",
-        "org.freedesktop.UPower.Device",
-        QDBusConnection::systemBus()
-    );
-
-    if (upower.isValid()) {
-        QVariant pct = upower.property("Percentage");
-        QVariant state = upower.property("State"); // 1: Charging, 4: Fully charged
-        if (pct.isValid()) {
-            m_batteryPercentage = pct.toInt();
-            int st = state.toInt();
-            m_isCharging = (st == 1 || st == 4);
-            emit batteryChanged(m_batteryPercentage, m_isCharging);
-            return;
-        }
+    auto readUpowerProp = [](const QString &prop) -> QVariant {
+        QDBusMessage msg = QDBusMessage::createMethodCall(
+            QStringLiteral("org.freedesktop.UPower"),
+            QStringLiteral("/org/freedesktop/UPower/devices/DisplayDevice"),
+            QStringLiteral("org.freedesktop.DBus.Properties"),
+            QStringLiteral("Get")
+        );
+        msg << QStringLiteral("org.freedesktop.UPower.Device") << prop;
+        QDBusReply<QDBusVariant> reply = QDBusConnection::systemBus().call(msg, QDBus::Block, 2000);
+        return reply.isValid() ? reply.value().variant() : QVariant();
+    };
+    const QVariant pct = readUpowerProp(QStringLiteral("Percentage"));
+    if (pct.isValid()) {
+        m_batteryPercentage = pct.toInt();
+        const int st = readUpowerProp(QStringLiteral("State")).toInt(); // 1: Charging, 4: Fully charged
+        m_isCharging = (st == 1 || st == 4);
+        emit batteryChanged(m_batteryPercentage, m_isCharging);
+        return;
     }
 
     // 3. Fallback: Direct Linux sysfs (/sys/class/power_supply/battery)
@@ -136,41 +142,34 @@ void SystemMonitor::queryRoaming()
     bool roamingDetected = false;
 
     // 1. Query oFono Manager for all modems (supports Dual-SIM / Multi-SIM)
-    QDBusInterface ofono(
-        "org.ofono",
-        "/",
-        "org.ofono.Manager",
-        QDBusConnection::systemBus()
+    QDBusMessage modemsMsg = QDBusMessage::createMethodCall(
+        QStringLiteral("org.ofono"),
+        QStringLiteral("/"),
+        QStringLiteral("org.ofono.Manager"),
+        QStringLiteral("GetModems")
     );
+    QDBusReply<QVariantList> modemsReply = QDBusConnection::systemBus().call(modemsMsg, QDBus::Block, 2000);
+    if (modemsReply.isValid()) {
+        for (const QVariant &item : modemsReply.value()) {
+            const QDBusArgument &arg = item.value<QDBusArgument>();
+            if (arg.currentType() == QDBusArgument::StructureType) {
+                arg.beginStructure();
+                QDBusObjectPath modemPath;
+                QVariantMap props;
+                arg >> modemPath >> props;
+                arg.endStructure();
 
-    if (ofono.isValid()) {
-        QDBusReply<QVariantList> reply = ofono.call("GetModems");
-        if (reply.isValid()) {
-            for (const QVariant &item : reply.value()) {
-                const QDBusArgument &arg = item.value<QDBusArgument>();
-                if (arg.currentType() == QDBusArgument::StructureType) {
-                    arg.beginStructure();
-                    QDBusObjectPath modemPath;
-                    QVariantMap props;
-                    arg >> modemPath >> props;
-                    arg.endStructure();
-
-                    QDBusInterface netReg(
-                        "org.ofono",
-                        modemPath.path(),
-                        "org.ofono.NetworkRegistration",
-                        QDBusConnection::systemBus()
-                    );
-
-                    if (netReg.isValid()) {
-                        QDBusReply<QVariantMap> netProps = netReg.call("GetProperties");
-                        if (netProps.isValid()) {
-                            QString status = netProps.value().value("Status").toString();
-                            if (status == "roaming") {
-                                roamingDetected = true;
-                                break;
-                            }
-                        }
+                QDBusMessage netMsg = QDBusMessage::createMethodCall(
+                    QStringLiteral("org.ofono"),
+                    modemPath.path(),
+                    QStringLiteral("org.ofono.NetworkRegistration"),
+                    QStringLiteral("GetProperties")
+                );
+                QDBusReply<QVariantMap> netProps = QDBusConnection::systemBus().call(netMsg, QDBus::Block, 2000);
+                if (netProps.isValid()) {
+                    if (netProps.value().value(QStringLiteral("Status")).toString() == QLatin1String("roaming")) {
+                        roamingDetected = true;
+                        break;
                     }
                 }
             }
@@ -179,30 +178,27 @@ void SystemMonitor::queryRoaming()
 
     // 2. If not already flagged by oFono, also check ConnMan active cellular services
     if (!roamingDetected) {
-        QDBusInterface connman(
-            "net.connman",
-            "/",
-            "net.connman.Manager",
-            QDBusConnection::systemBus()
+        QDBusMessage servicesMsg = QDBusMessage::createMethodCall(
+            QStringLiteral("net.connman"),
+            QStringLiteral("/"),
+            QStringLiteral("net.connman.Manager"),
+            QStringLiteral("GetServices")
         );
+        QDBusReply<QVariantList> reply = QDBusConnection::systemBus().call(servicesMsg, QDBus::Block, 2000);
+        if (reply.isValid()) {
+            for (const QVariant &item : reply.value()) {
+                const QDBusArgument &arg = item.value<QDBusArgument>();
+                if (arg.currentType() == QDBusArgument::StructureType) {
+                    arg.beginStructure();
+                    QDBusObjectPath path;
+                    QVariantMap props;
+                    arg >> path >> props;
+                    arg.endStructure();
 
-        if (connman.isValid()) {
-            QDBusReply<QVariantList> reply = connman.call("GetServices");
-            if (reply.isValid()) {
-                for (const QVariant &item : reply.value()) {
-                    const QDBusArgument &arg = item.value<QDBusArgument>();
-                    if (arg.currentType() == QDBusArgument::StructureType) {
-                        arg.beginStructure();
-                        QDBusObjectPath path;
-                        QVariantMap props;
-                        arg >> path >> props;
-                        arg.endStructure();
-
-                        if (props.value("Type").toString() == "cellular") {
-                            if (props.value("Roaming", false).toBool()) {
-                                roamingDetected = true;
-                                break;
-                            }
+                    if (props.value(QStringLiteral("Type")).toString() == QLatin1String("cellular")) {
+                        if (props.value(QStringLiteral("Roaming"), false).toBool()) {
+                            roamingDetected = true;
+                            break;
                         }
                     }
                 }

@@ -57,43 +57,31 @@ BluetoothManager::BluetoothManager(QObject *parent)
 void BluetoothManager::setAdapterPoweredDbus(bool powered)
 {
     // 1. Official Sailfish OS session service for Bluetooth power control (permitted by Bluetooth.permission)
-    QDBusInterface jollaBt(
-        "com.jolla.Bluetooth",
-        "/BluetoothSessionControl",
-        "com.jolla.Bluetooth",
-        QDBusConnection::sessionBus()
+    QDBusMessage sessionMsg = QDBusMessage::createMethodCall(
+        QStringLiteral("com.jolla.Bluetooth"),
+        QStringLiteral("/BluetoothSessionControl"),
+        QStringLiteral("com.jolla.Bluetooth"),
+        powered ? QStringLiteral("startSession") : QStringLiteral("endSession")
     );
-    if (jollaBt.isValid()) {
-        jollaBt.asyncCall(powered ? QStringLiteral("startSession") : QStringLiteral("endSession"));
-    } else {
-        // Activate com.jolla.Bluetooth via QDBusMessage if not yet running
-        QDBusMessage sessionMsg = QDBusMessage::createMethodCall(
-            "com.jolla.Bluetooth",
-            "/BluetoothSessionControl",
-            "com.jolla.Bluetooth",
-            powered ? QStringLiteral("startSession") : QStringLiteral("endSession")
-        );
-        QDBusConnection::sessionBus().asyncCall(sessionMsg);
-    }
+    QDBusConnection::sessionBus().asyncCall(sessionMsg);
 
     // 2. Set ConnMan Bluetooth technology Powered state
-    QDBusInterface btTech(
-        "net.connman",
-        "/net/connman/technology/bluetooth",
-        "net.connman.Technology",
-        QDBusConnection::systemBus()
+    QDBusMessage techMsg = QDBusMessage::createMethodCall(
+        QStringLiteral("net.connman"),
+        QStringLiteral("/net/connman/technology/bluetooth"),
+        QStringLiteral("net.connman.Technology"),
+        QStringLiteral("SetProperty")
     );
-    if (btTech.isValid()) {
-        btTech.asyncCall("SetProperty", QString("Powered"), QVariant::fromValue(QDBusVariant(powered)));
-    }
+    techMsg << QStringLiteral("Powered") << QVariant::fromValue(QDBusVariant(powered));
+    QDBusConnection::systemBus().asyncCall(techMsg);
 
     // 3. Set BlueZ Adapter1 Powered property directly via org.freedesktop.DBus.Properties
     QString path = m_adapterPath.isEmpty() ? QStringLiteral("/org/bluez/hci0") : m_adapterPath;
     QDBusMessage propMsg = QDBusMessage::createMethodCall(
-        "org.bluez",
+        QStringLiteral("org.bluez"),
         path,
-        "org.freedesktop.DBus.Properties",
-        "Set"
+        QStringLiteral("org.freedesktop.DBus.Properties"),
+        QStringLiteral("Set")
     );
     propMsg << QStringLiteral("org.bluez.Adapter1")
             << QStringLiteral("Powered")
@@ -101,63 +89,65 @@ void BluetoothManager::setAdapterPoweredDbus(bool powered)
     QDBusConnection::systemBus().asyncCall(propMsg);
 }
 
-bool BluetoothManager::isBluetoothPowered()
+bool BluetoothManager::queryBluetoothPoweredDbus()
 {
-    QString path = m_adapterPath;
-    if (path.isEmpty()) {
-        path = "/org/bluez/hci0";
-    }
-
-    // 1. Check detected BlueZ adapter first (reflects actual hardware/driver state)
-    QDBusInterface adapter(
-        "org.bluez",
-        path,
-        "org.bluez.Adapter1",
-        QDBusConnection::systemBus()
-    );
-    // A property read is quick, but on a wedged bluetoothd Qt would wait its full 25 s.
-    adapter.setTimeout(POWER_READ_TIMEOUT_MS);
-    if (adapter.isValid()) {
-        QVariant powered = adapter.property("Powered");
-        if (powered.isValid()) {
-            return powered.toBool();
-        }
-    }
-
-    // Fallback: if default hci0 failed, try hci1
-    if (path == "/org/bluez/hci0") {
-        QDBusInterface adapter1(
-            "org.bluez",
-            "/org/bluez/hci1",
-            "org.bluez.Adapter1",
-            QDBusConnection::systemBus()
+    auto readAdapterPowered = [](const QString &adapterPath, bool &ok) -> bool {
+        QDBusMessage msg = QDBusMessage::createMethodCall(
+            QStringLiteral("org.bluez"),
+            adapterPath,
+            QStringLiteral("org.freedesktop.DBus.Properties"),
+            QStringLiteral("Get")
         );
-        adapter1.setTimeout(POWER_READ_TIMEOUT_MS);
-        if (adapter1.isValid()) {
-            QVariant powered = adapter1.property("Powered");
-            if (powered.isValid()) {
-                m_adapterPath = "/org/bluez/hci1";
-                return powered.toBool();
-            }
+        msg << QStringLiteral("org.bluez.Adapter1") << QStringLiteral("Powered");
+        QDBusReply<QDBusVariant> reply = QDBusConnection::systemBus().call(msg, QDBus::Block, POWER_READ_TIMEOUT_MS);
+        if (reply.isValid()) {
+            ok = true;
+            return reply.value().variant().toBool();
+        }
+        ok = false;
+        return false;
+    };
+
+    QString path = m_adapterPath.isEmpty() ? QStringLiteral("/org/bluez/hci0") : m_adapterPath;
+    bool ok = false;
+    bool powered = readAdapterPowered(path, ok);
+    if (ok) {
+        return powered;
+    }
+
+    if (path == QLatin1String("/org/bluez/hci0")) {
+        powered = readAdapterPowered(QStringLiteral("/org/bluez/hci1"), ok);
+        if (ok) {
+            m_adapterPath = QStringLiteral("/org/bluez/hci1");
+            return powered;
         }
     }
 
-    // 2. Check ConnMan technology
-    QDBusInterface btTech(
-        "net.connman",
-        "/net/connman/technology/bluetooth",
-        "net.connman.Technology",
-        QDBusConnection::systemBus()
+    QDBusMessage techMsg = QDBusMessage::createMethodCall(
+        QStringLiteral("net.connman"),
+        QStringLiteral("/net/connman/technology/bluetooth"),
+        QStringLiteral("net.connman.Technology"),
+        QStringLiteral("GetProperties")
     );
-    btTech.setTimeout(POWER_READ_TIMEOUT_MS);
-    if (btTech.isValid()) {
-        QDBusReply<QVariantMap> reply = btTech.call("GetProperties");
-        if (reply.isValid() && reply.value().value("Powered", false).toBool()) {
-            return true;
-        }
+    QDBusReply<QVariantMap> reply = QDBusConnection::systemBus().call(techMsg, QDBus::Block, POWER_READ_TIMEOUT_MS);
+    if (reply.isValid()) {
+        return reply.value().value(QStringLiteral("Powered"), false).toBool();
     }
 
     return false;
+}
+
+bool BluetoothManager::isBluetoothPowered()
+{
+    if (m_powerStateKnown) {
+        return m_isBluetoothPowered;
+    }
+
+    const bool powered = queryBluetoothPoweredDbus();
+    m_isBluetoothPowered = powered;
+    m_lastKnownPowered = powered;
+    m_powerStateKnown = true;
+    return powered;
 }
 
 void BluetoothManager::ensureBluetoothPowered()
@@ -289,6 +279,8 @@ void BluetoothManager::parseManagedObjects(const QDBusMessage &reply)
                 const QVariantMap adapterProps = interfaces.value("org.bluez.Adapter1");
                 if (adapterProps.contains("Powered")) {
                     bool poweredNow = adapterProps.value("Powered", false).toBool();
+                    m_isBluetoothPowered = poweredNow;
+                    m_powerStateKnown = true;
                     if (m_lastKnownPowered != poweredNow) {
                         m_lastKnownPowered = poweredNow;
                         emit bluetoothPoweredChanged(poweredNow);
@@ -299,30 +291,39 @@ void BluetoothManager::parseManagedObjects(const QDBusMessage &reply)
             if (interfaces.contains("org.bluez.Device1")) {
                 const QVariantMap props = interfaces.value("org.bluez.Device1");
                 QString addr = props.value("Address").toString().trimmed().toUpper();
+                bool connected = props.value("Connected", false).toBool();
                 bool isPaired = props.value("Paired", false).toBool();
                 bool isTrusted = props.value("Trusted", false).toBool();
 
-                // Auto-Trust: If device is paired but not trusted, mark it as Trusted.
+                // Skip transient discovery-only neighbors (unpaired, disconnected, not a target car)
+                if (!isPaired && !connected && !m_targetAddressesSet.contains(addr)) {
+                    arg.endMapEntry();
+                    continue;
+                }
+
+                // Auto-Trust: If device is paired but not trusted, mark it as Trusted once.
                 // This resolves the notorious Sailfish OS bug where paired headphones and car kits
                 // are rejected on incoming reconnection attempts without user prompting.
-                if (isPaired && !isTrusted) {
-                    QDBusInterface dev(
-                        "org.bluez",
+                if (isPaired && !isTrusted && !m_trustAttemptedPaths.contains(path.path())) {
+                    m_trustAttemptedPaths.insert(path.path());
+                    QDBusMessage trustMsg = QDBusMessage::createMethodCall(
+                        QStringLiteral("org.bluez"),
                         path.path(),
-                        "org.freedesktop.DBus.Properties",
-                        QDBusConnection::systemBus()
+                        QStringLiteral("org.freedesktop.DBus.Properties"),
+                        QStringLiteral("Set")
                     );
-                    if (dev.isValid()) {
-                        dev.asyncCall("Set", "org.bluez.Device1", "Trusted", QVariant::fromValue(QDBusVariant(true)));
-                        qDebug() << "BluetoothManager: Auto-set Trusted=true for paired device:" << addr;
-                    }
+                    trustMsg << QStringLiteral("org.bluez.Device1")
+                             << QStringLiteral("Trusted")
+                             << QVariant::fromValue(QDBusVariant(true));
+                    QDBusConnection::systemBus().asyncCall(trustMsg);
+                    qDebug() << "BluetoothManager: Auto-set Trusted=true for paired device:" << addr;
                 }
 
                 QVariantMap item;
                 item["path"] = path.path();
                 item["address"] = addr;
                 item["name"] = props.value("Alias", props.value("Name", addr)).toString();
-                item["connected"] = props.value("Connected", false).toBool();
+                item["connected"] = connected;
                 item["paired"] = isPaired;
                 item["trusted"] = isTrusted || isPaired;
                 item["selected"] = m_targetAddressesSet.contains(addr);
@@ -526,16 +527,14 @@ bool BluetoothManager::connectTargetDevices()
         }
 
         qDebug() << "BluetoothManager: Initiating proactive connection to target car:" << addr << "path:" << path;
-        QDBusInterface dev(
-            "org.bluez",
+        QDBusMessage connMsg = QDBusMessage::createMethodCall(
+            QStringLiteral("org.bluez"),
             path,
-            "org.bluez.Device1",
-            QDBusConnection::systemBus()
+            QStringLiteral("org.bluez.Device1"),
+            QStringLiteral("Connect")
         );
-        if (dev.isValid()) {
-            dev.asyncCall("Connect");
-            attempted = true;
-        }
+        QDBusConnection::systemBus().asyncCall(connMsg);
+        attempted = true;
     }
 
     if (!attempted) {
@@ -572,15 +571,14 @@ void BluetoothManager::startDiscoveryPulse(int durationMs)
     }
 
     qDebug() << "BluetoothManager: Starting Discovery Pulse for" << durationMs << "ms on" << path;
-    QDBusInterface adapter(
+    m_discoveryActiveByUs = true;
+    QDBusMessage msg = QDBusMessage::createMethodCall(
         QStringLiteral("org.bluez"),
         path,
         QStringLiteral("org.bluez.Adapter1"),
-        QDBusConnection::systemBus()
+        QStringLiteral("StartDiscovery")
     );
-    if (adapter.isValid()) {
-        adapter.asyncCall(QStringLiteral("StartDiscovery"));
-    }
+    QDBusConnection::systemBus().asyncCall(msg);
 
     if (!m_discoveryPulseTimer) {
         m_discoveryPulseTimer = new QTimer(this);
@@ -592,25 +590,28 @@ void BluetoothManager::startDiscoveryPulse(int durationMs)
 
 void BluetoothManager::stopDiscovery()
 {
+    if (!m_discoveryActiveByUs && (!m_discoveryPulseTimer || !m_discoveryPulseTimer->isActive())) {
+        return;
+    }
+
     if (m_discoveryPulseTimer && m_discoveryPulseTimer->isActive()) {
         m_discoveryPulseTimer->stop();
     }
+    m_discoveryActiveByUs = false;
 
     QString path = m_adapterPath;
     if (path.isEmpty()) {
         path = QStringLiteral("/org/bluez/hci1");
     }
 
-    QDBusInterface adapter(
+    QDBusMessage msg = QDBusMessage::createMethodCall(
         QStringLiteral("org.bluez"),
         path,
         QStringLiteral("org.bluez.Adapter1"),
-        QDBusConnection::systemBus()
+        QStringLiteral("StopDiscovery")
     );
-    if (adapter.isValid()) {
-        adapter.asyncCall(QStringLiteral("StopDiscovery"));
-        qDebug() << "BluetoothManager: Stopped Discovery";
-    }
+    QDBusConnection::systemBus().asyncCall(msg);
+    qDebug() << "BluetoothManager: Stopped Discovery";
 }
 
 void BluetoothManager::onDevicePropertiesChanged(const QDBusMessage &message)
@@ -628,6 +629,9 @@ void BluetoothManager::onDevicePropertiesChanged(const QDBusMessage &message)
         if (changedProperties.contains("Powered")) {
             const bool powered = changedProperties.value("Powered").toBool();
             qDebug() << "BluetoothManager: Adapter1 Powered changed to:" << powered;
+            m_isBluetoothPowered = powered;
+            m_lastKnownPowered = powered;
+            m_powerStateKnown = true;
             if (!powered) {
                 stopDiscovery();
             }
@@ -643,17 +647,19 @@ void BluetoothManager::onDevicePropertiesChanged(const QDBusMessage &message)
 
     // Auto-Trust on pairing events
     if (changedProperties.contains("Paired") && changedProperties.value("Paired").toBool()) {
-        if (!changedProperties.value("Trusted", false).toBool()) {
-            QDBusInterface dev(
-                "org.bluez",
+        if (!changedProperties.value("Trusted", false).toBool() && !m_trustAttemptedPaths.contains(message.path())) {
+            m_trustAttemptedPaths.insert(message.path());
+            QDBusMessage trustMsg = QDBusMessage::createMethodCall(
+                QStringLiteral("org.bluez"),
                 message.path(),
-                "org.freedesktop.DBus.Properties",
-                QDBusConnection::systemBus()
+                QStringLiteral("org.freedesktop.DBus.Properties"),
+                QStringLiteral("Set")
             );
-            if (dev.isValid()) {
-                dev.asyncCall("Set", "org.bluez.Device1", "Trusted", QVariant::fromValue(QDBusVariant(true)));
-                qDebug() << "BluetoothManager: Auto-set Trusted=true on newly paired device:" << message.path();
-            }
+            trustMsg << QStringLiteral("org.bluez.Device1")
+                     << QStringLiteral("Trusted")
+                     << QVariant::fromValue(QDBusVariant(true));
+            QDBusConnection::systemBus().asyncCall(trustMsg);
+            qDebug() << "BluetoothManager: Auto-set Trusted=true on newly paired device:" << message.path();
         }
     }
 
@@ -667,14 +673,27 @@ void BluetoothManager::onDevicePropertiesChanged(const QDBusMessage &message)
         return;
     }
 
+    // Ignore transient discovery noise (RSSI, TxPower, ManufacturerData, ServiceData)
+    if (!changedProperties.contains("Connected")
+            && !changedProperties.contains("Paired")
+            && !changedProperties.contains("Trusted")
+            && !changedProperties.contains("Alias")
+            && !changedProperties.contains("Name")
+            && !changedProperties.contains("Icon")
+            && !changedProperties.contains("AllowedModes")) {
+        return;
+    }
+
     if (applyDeviceProperties(message.path(), changedProperties)) {
         updateTargetStatus();
         emit devicesChanged();
         return;
     }
 
-    // A device we have never seen, or a change we cannot map: one coalesced read covers it.
-    refreshDevices();
+    // Only fetch the full BlueZ tree if a relevant state transition occurred for an unknown device
+    if (changedProperties.contains("Connected") || changedProperties.contains("Paired")) {
+        refreshDevices();
+    }
 }
 
 // Patch the cached device entry from a PropertiesChanged payload. Returns false when the
@@ -732,7 +751,13 @@ void BluetoothManager::onInterfacesAdded(const QDBusObjectPath &objectPath, cons
         emit adapterPathChanged(m_adapterPath);
     }
     if (interfacesAndProperties.contains("org.bluez.Device1")) {
-        refreshDevices();
+        const QVariantMap props = interfacesAndProperties.value("org.bluez.Device1");
+        const QString addr = props.value("Address").toString().trimmed().toUpper();
+        if (props.value("Paired", false).toBool()
+                || props.value("Connected", false).toBool()
+                || m_targetAddressesSet.contains(addr)) {
+            refreshDevices();
+        }
     }
 }
 
@@ -741,10 +766,17 @@ void BluetoothManager::onInterfacesRemoved(const QDBusObjectPath &objectPath, co
     if (interfaces.contains("org.bluez.Adapter1") && objectPath.path() == m_adapterPath) {
         qDebug() << "BluetoothManager: Adapter removed at" << m_adapterPath;
         m_adapterPath.clear();
+        m_powerStateKnown = false;
         emit adapterPathChanged(m_adapterPath);
     }
     if (interfaces.contains("org.bluez.Device1")) {
-        refreshDevices();
+        const QString removedPath = objectPath.path();
+        for (const QVariant &item : m_devices) {
+            if (item.toMap().value("path").toString() == removedPath) {
+                refreshDevices();
+                break;
+            }
+        }
     }
 }
 

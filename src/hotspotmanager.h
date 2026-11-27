@@ -6,6 +6,8 @@
 #include <QtDBus/QDBusMessage>
 #include <QtDBus/QDBusVariant>
 
+class QTimer;
+
 class HotspotManager : public QObject
 {
     Q_OBJECT
@@ -42,13 +44,18 @@ private:
     bool m_startFailureReported = false;
     void enableWifiTetheringDbus();
     void restoreWifiStateIfNeeded();
+    void scheduleWifiRestore(int delayMs);
+
+    static const int MAX_WIFI_RESTORE_RETRIES = 5;
 
     bool m_isHotspotActive = false;
     bool m_wifiWasPowered = false;
     bool m_wifiStateRestored = false;
     bool m_targetHotspotState = false;
     int m_watchdogRetryCount = 0;
+    int m_wifiRestoreRetries = 0;
     qint64 m_lastStopTimestamp = 0;
+    QTimer *m_wifiRestoreTimer = nullptr;
     QString m_statusMessage = "Ready";
 };
 

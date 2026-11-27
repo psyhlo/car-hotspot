@@ -1,5 +1,4 @@
 #include "hotspotmanager.h"
-#include <QtDBus/QDBusInterface>
 #include <QtDBus/QDBusReply>
 #include <QDateTime>
 #include <QSettings>
@@ -8,9 +7,40 @@
 #include <QTimer>
 #include <QDebug>
 
+static QVariantMap getWifiTechProperties(bool *ok = nullptr)
+{
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        QStringLiteral("net.connman"),
+        QStringLiteral("/net/connman/technology/wifi"),
+        QStringLiteral("net.connman.Technology"),
+        QStringLiteral("GetProperties")
+    );
+    QDBusReply<QVariantMap> reply = QDBusConnection::systemBus().call(msg, QDBus::Block, 2000);
+    if (ok) {
+        *ok = reply.isValid();
+    }
+    return reply.isValid() ? reply.value() : QVariantMap();
+}
+
+static void setWifiTechPropertyAsync(const QString &name, bool value)
+{
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        QStringLiteral("net.connman"),
+        QStringLiteral("/net/connman/technology/wifi"),
+        QStringLiteral("net.connman.Technology"),
+        QStringLiteral("SetProperty")
+    );
+    msg << name << QVariant::fromValue(QDBusVariant(value));
+    QDBusConnection::systemBus().asyncCall(msg);
+}
+
 HotspotManager::HotspotManager(QObject *parent)
     : QObject(parent)
 {
+    m_wifiRestoreTimer = new QTimer(this);
+    m_wifiRestoreTimer->setSingleShot(true);
+    connect(m_wifiRestoreTimer, &QTimer::timeout, this, &HotspotManager::restoreWifiStateIfNeeded);
+
     // Load previously remembered Wi-Fi state if daemon/app was restarted while Hotspot was on
     QSettings settings(carhotspotSettingsFilePath(), QSettings::IniFormat);
     m_wifiWasPowered = settings.value("wifiWasPoweredBeforeTethering", false).toBool();
@@ -30,49 +60,19 @@ HotspotManager::HotspotManager(QObject *parent)
 
 bool HotspotManager::queryWifiPoweredState()
 {
-    QDBusInterface wifiTech(
-        "net.connman",
-        "/net/connman/technology/wifi",
-        "net.connman.Technology",
-        QDBusConnection::systemBus()
-    );
-
-    if (wifiTech.isValid()) {
-        QDBusReply<QVariantMap> reply = wifiTech.call("GetProperties");
-        if (reply.isValid()) {
-            return reply.value().value("Powered", false).toBool();
-        }
-    }
-
-    return false;
+    return getWifiTechProperties().value(QStringLiteral("Powered"), false).toBool();
 }
 
 void HotspotManager::enableWifiTetheringDbus()
 {
-    QDBusInterface wifiTech(
-        "net.connman",
-        "/net/connman/technology/wifi",
-        "net.connman.Technology",
-        QDBusConnection::systemBus()
-    );
-
-    bool isPowered = false;
-    bool isTethering = false;
-    if (wifiTech.isValid()) {
-        QDBusReply<QVariantMap> reply = wifiTech.call("GetProperties");
-        if (reply.isValid()) {
-            isPowered = reply.value().value("Powered", false).toBool();
-            isTethering = reply.value().value("Tethering", false).toBool();
-        }
-    }
+    const QVariantMap props = getWifiTechProperties();
+    const bool isPowered = props.value(QStringLiteral("Powered"), false).toBool();
+    const bool isTethering = props.value(QStringLiteral("Tethering"), false).toBool();
 
     if (isTethering) {
         return;
     }
 
-    // 1. Invoke Connectiond ONLY on initial attempt (when retryCount == 0 and Powered matches initial state).
-    // Calling startTethering again after Wi-Fi is already Powered=true causes Connectiond to overwrite
-    // its internal tetheringTechPowered=true setting and leave Wi-Fi ON when tethering stops!
     // 1. Ask Connectiond first (it also brings up cellular data + DHCP/NAT for the
     // shared connection). Inside a Sailjail sandbox com.jolla.Connectiond is not part
     // of the Bluetooth/Internet permission set, so this call usually fails there; that
@@ -80,10 +80,10 @@ void HotspotManager::enableWifiTetheringDbus()
     // Wi-Fi power restoration is handled by restoreWifiStateIfNeeded().
     if (m_watchdogRetryCount == 0 && (isPowered == m_wifiWasPowered)) {
         QDBusMessage startMsg = QDBusMessage::createMethodCall(
-            "com.jolla.Connectiond",
-            "/Connectiond",
-            "com.jolla.Connectiond",
-            "startTethering"
+            QStringLiteral("com.jolla.Connectiond"),
+            QStringLiteral("/Connectiond"),
+            QStringLiteral("com.jolla.Connectiond"),
+            QStringLiteral("startTethering")
         );
         startMsg << QStringLiteral("wifi");
         QDBusMessage connReply = QDBusConnection::sessionBus().call(startMsg, QDBus::Block, 2000);
@@ -94,53 +94,32 @@ void HotspotManager::enableWifiTetheringDbus()
     }
 
     // 2. Direct D-Bus call to ConnMan Wi-Fi Technology (permitted by Internet/Connman permission)
-    if (wifiTech.isValid()) {
-        if (!isPowered) {
-            wifiTech.asyncCall("SetProperty", QString("Powered"), QVariant::fromValue(QDBusVariant(true)));
-            // Give Wi-Fi chip 650ms to power on before enabling Access Point mode
-            QTimer::singleShot(650, this, [this]() {
-                if (!m_targetHotspotState || m_isHotspotActive)
-                    return;
-                QDBusInterface wt(
-                    "net.connman",
-                    "/net/connman/technology/wifi",
-                    "net.connman.Technology",
-                    QDBusConnection::systemBus()
-                );
-                if (wt.isValid()) {
-                    wt.asyncCall("SetProperty", QString("Tethering"), QVariant::fromValue(QDBusVariant(true)));
-                }
-            });
-        } else {
-            wifiTech.asyncCall("SetProperty", QString("Tethering"), QVariant::fromValue(QDBusVariant(true)));
-        }
+    if (!isPowered) {
+        setWifiTechPropertyAsync(QStringLiteral("Powered"), true);
+        // Give Wi-Fi chip 650ms to power on before enabling Access Point mode
+        QTimer::singleShot(650, this, [this]() {
+            if (!m_targetHotspotState || m_isHotspotActive)
+                return;
+            setWifiTechPropertyAsync(QStringLiteral("Tethering"), true);
+        });
+    } else {
+        setWifiTechPropertyAsync(QStringLiteral("Tethering"), true);
     }
 }
 
 void HotspotManager::checkStatus()
 {
-    bool tethering = false;
-
-    QDBusInterface wifiTech(
-        "net.connman",
-        "/net/connman/technology/wifi",
-        "net.connman.Technology",
-        QDBusConnection::systemBus()
-    );
-
-    if (wifiTech.isValid()) {
-        QDBusReply<QVariantMap> reply = wifiTech.call("GetProperties");
-        if (reply.isValid()) {
-            tethering = reply.value().value("Tethering", false).toBool();
-        }
-    }
+    const bool tethering = getWifiTechProperties().value(QStringLiteral("Tethering"), false).toBool();
 
     if (m_isHotspotActive != tethering) {
         m_isHotspotActive = tethering;
         emit hotspotActiveChanged(m_isHotspotActive);
     }
-    m_statusMessage = m_isHotspotActive ? "Hotspot is ON" : "Hotspot is OFF";
-    emit statusMessageChanged(m_statusMessage);
+    const QString nextStatus = m_isHotspotActive ? QStringLiteral("Hotspot is ON") : QStringLiteral("Hotspot is OFF");
+    if (m_statusMessage != nextStatus) {
+        m_statusMessage = nextStatus;
+        emit statusMessageChanged(m_statusMessage);
+    }
 
     // Watchdog: Allow up to 4 retries (~8-10 seconds total) for ConnMan and the Wi-Fi chip
     // to bring up the Access Point. Do NOT trigger a false alarm while AP is initializing.
@@ -165,11 +144,22 @@ void HotspotManager::checkStatus()
         m_startFailureReported = false;
     } else if (!m_targetHotspotState && !m_isHotspotActive) {
         QSettings settings(carhotspotSettingsFilePath(), QSettings::IniFormat);
-        settings.sync();
         if (settings.value("wifiStateNeedsRestoration", false).toBool()) {
-            restoreWifiStateIfNeeded();
+            scheduleWifiRestore(100);
         }
     }
+}
+
+void HotspotManager::scheduleWifiRestore(int delayMs)
+{
+    if (!m_wifiRestoreTimer)
+        return;
+    if (m_wifiRestoreTimer->isActive()) {
+        if (m_wifiRestoreTimer->remainingTime() <= delayMs)
+            return;
+        m_wifiRestoreTimer->stop();
+    }
+    m_wifiRestoreTimer->start(delayMs);
 }
 
 void HotspotManager::updateHotspotState(bool active)
@@ -192,9 +182,13 @@ void HotspotManager::setHotspotActive(bool active)
     emit statusMessageChanged(m_statusMessage);
 
     QSettings settings(carhotspotSettingsFilePath(), QSettings::IniFormat);
-    settings.sync();
 
     if (active) {
+        if (m_wifiRestoreTimer && m_wifiRestoreTimer->isActive()) {
+            m_wifiRestoreTimer->stop();
+        }
+        m_wifiRestoreRetries = 0;
+
         // Only capture Wi-Fi powered state if tethering wasn't already running or starting
         if (!m_isHotspotActive && !wasTargetingActive) {
             bool pendingRestore = settings.value("wifiStateNeedsRestoration", false).toBool();
@@ -216,6 +210,7 @@ void HotspotManager::setHotspotActive(bool active)
         // When turning off, clear failure flag and reset watchdog
         m_watchdogRetryCount = 0;
         m_startFailureReported = false;
+        m_wifiRestoreRetries = 0;
         m_lastStopTimestamp = QDateTime::currentMSecsSinceEpoch();
 
         m_wifiWasPowered = settings.value("wifiWasPoweredBeforeTethering", false).toBool();
@@ -227,10 +222,10 @@ void HotspotManager::setHotspotActive(bool active)
         // 1. Ask Connectiond to stop tethering, telling it whether Wi-Fi should stay
         // powered. Best-effort only: it is not reachable from a sandboxed process.
         QDBusMessage stopMsg = QDBusMessage::createMethodCall(
-            "com.jolla.Connectiond",
-            "/Connectiond",
-            "com.jolla.Connectiond",
-            "stopTethering"
+            QStringLiteral("com.jolla.Connectiond"),
+            QStringLiteral("/Connectiond"),
+            QStringLiteral("com.jolla.Connectiond"),
+            QStringLiteral("stopTethering")
         );
         stopMsg << QStringLiteral("wifi") << m_wifiWasPowered;
         QDBusMessage connReply = QDBusConnection::sessionBus().call(stopMsg, QDBus::Block, 2000);
@@ -240,22 +235,11 @@ void HotspotManager::setHotspotActive(bool active)
         }
 
         // 2. Direct D-Bus call to ConnMan Wi-Fi Technology as fallback
-        QDBusInterface wifiTech(
-            "net.connman",
-            "/net/connman/technology/wifi",
-            "net.connman.Technology",
-            QDBusConnection::systemBus()
-        );
-        if (wifiTech.isValid()) {
-            wifiTech.asyncCall("SetProperty", QString("Tethering"), QVariant::fromValue(QDBusVariant(false)));
-        }
+        setWifiTechPropertyAsync(QStringLiteral("Tethering"), false);
 
-        // Schedule multi-stage Wi-Fi restoration checks so even if ConnMan/wpa_supplicant
-        // re-powers station mode ~1.5-3s after tearing down the AP, Wi-Fi is reliably turned OFF.
+        // Single scheduled restoration check; restoreWifiStateIfNeeded retries with bounded cap
         if (!m_wifiWasPowered) {
-            for (int delayMs : {1000, 2500, 4500}) {
-                QTimer::singleShot(delayMs, this, &HotspotManager::restoreWifiStateIfNeeded);
-            }
+            scheduleWifiRestore(1200);
         }
     }
 
@@ -272,31 +256,19 @@ void HotspotManager::restoreWifiStateIfNeeded()
     }
 
     // Guard 2: Query ConnMan directly for both Tethering and Powered states
-    bool tethering = false;
-    bool powered = false;
-    QDBusInterface wifiTech(
-        "net.connman",
-        "/net/connman/technology/wifi",
-        "net.connman.Technology",
-        QDBusConnection::systemBus()
-    );
-    if (wifiTech.isValid()) {
-        QDBusReply<QVariantMap> reply = wifiTech.call("GetProperties");
-        if (reply.isValid()) {
-            tethering = reply.value().value("Tethering", false).toBool();
-            powered = reply.value().value("Powered", false).toBool();
-            if (tethering) {
-                qDebug() << "HotspotManager: restoreWifiStateIfNeeded aborted: ConnMan reports Tethering is still active!";
-                m_isHotspotActive = true;
-                emit hotspotActiveChanged(m_isHotspotActive);
-                return;
-            }
-        }
+    bool ok = false;
+    const QVariantMap props = getWifiTechProperties(&ok);
+    const bool tethering = ok && props.value(QStringLiteral("Tethering"), false).toBool();
+    const bool powered = ok && props.value(QStringLiteral("Powered"), false).toBool();
+    if (tethering) {
+        qDebug() << "HotspotManager: restoreWifiStateIfNeeded aborted: ConnMan reports Tethering is still active!";
+        m_isHotspotActive = true;
+        emit hotspotActiveChanged(m_isHotspotActive);
+        return;
     }
 
     // Guard 3: Only restore if a restoration was explicitly scheduled by Car Hotspot
     QSettings settings(carhotspotSettingsFilePath(), QSettings::IniFormat);
-    settings.sync();
     bool needsRestoration = settings.value("wifiStateNeedsRestoration", false).toBool();
     if (!needsRestoration) {
         return;
@@ -319,19 +291,31 @@ void HotspotManager::restoreWifiStateIfNeeded()
         if (m_lastStopTimestamp == 0 || elapsedSinceStop >= 3500) {
             settings.setValue("wifiStateNeedsRestoration", false);
             settings.sync();
+            m_wifiRestoreRetries = 0;
             qDebug() << "HotspotManager: Confirmed Wi-Fi is OFF after tethering. Restoration complete.";
+        } else {
+            scheduleWifiRestore(int(3500 - elapsedSinceStop) + 200);
         }
         return;
     }
 
-    qDebug() << "HotspotManager: Wi-Fi was OFF before tethering but is currently ON. Powering off Wi-Fi technology now...";
-
-    if (wifiTech.isValid()) {
-        wifiTech.asyncCall("SetProperty", QString("Powered"), QVariant::fromValue(QDBusVariant(false)));
+    m_wifiRestoreRetries++;
+    if (m_wifiRestoreRetries > MAX_WIFI_RESTORE_RETRIES) {
+        qWarning() << "HotspotManager: Exceeded Wi-Fi power-off retries (" << MAX_WIFI_RESTORE_RETRIES
+                   << "), clearing restoration flag to prevent infinite loop.";
+        settings.setValue("wifiStateNeedsRestoration", false);
+        settings.sync();
+        if (m_wifiRestoreTimer) {
+            m_wifiRestoreTimer->stop();
+        }
+        return;
     }
 
-    // Verify again in 1500ms until ConnMan confirms Powered == false
-    QTimer::singleShot(1500, this, &HotspotManager::restoreWifiStateIfNeeded);
+    qDebug() << "HotspotManager: Wi-Fi was OFF before tethering but is currently ON (attempt"
+             << m_wifiRestoreRetries << "/" << MAX_WIFI_RESTORE_RETRIES << "). Powering off Wi-Fi...";
+
+    setWifiTechPropertyAsync(QStringLiteral("Powered"), false);
+    scheduleWifiRestore(1500);
 
     emit restoreWifiRequested(false);
 }
@@ -345,6 +329,10 @@ void HotspotManager::onPropertyChanged(const QString &name, const QDBusVariant &
             if (m_isHotspotActive) {
                 m_watchdogRetryCount = 0;
                 m_startFailureReported = false;
+                m_wifiRestoreRetries = 0;
+                if (m_wifiRestoreTimer && m_wifiRestoreTimer->isActive()) {
+                    m_wifiRestoreTimer->stop();
+                }
             } else {
                 m_lastStopTimestamp = QDateTime::currentMSecsSinceEpoch();
             }
@@ -353,17 +341,16 @@ void HotspotManager::onPropertyChanged(const QString &name, const QDBusVariant &
             emit statusMessageChanged(m_statusMessage);
 
             if (!tethering && !m_targetHotspotState) {
-                // When ConnMan reports tethering actually stopped, restore Wi-Fi across transition window
-                for (int delayMs : {800, 2200, 4000}) {
-                    QTimer::singleShot(delayMs, this, &HotspotManager::restoreWifiStateIfNeeded);
-                }
+                m_wifiRestoreRetries = 0;
+                scheduleWifiRestore(1000);
             }
         }
     } else if (name == "Powered") {
         bool powered = value.variant().toBool();
-        if (powered && !m_isHotspotActive && !m_targetHotspotState) {
+        if (powered && !m_isHotspotActive && !m_targetHotspotState
+                && m_wifiRestoreRetries < MAX_WIFI_RESTORE_RETRIES) {
             // If ConnMan/Connectiond re-powered Wi-Fi right after AP teardown while restoration is pending, turn it back off
-            QTimer::singleShot(500, this, &HotspotManager::restoreWifiStateIfNeeded);
+            scheduleWifiRestore(500);
         }
     }
 }

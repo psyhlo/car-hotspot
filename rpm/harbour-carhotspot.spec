@@ -1,6 +1,6 @@
 Name:       harbour-carhotspot
 Summary:    Car Hotspot for Sailfish OS
-Version:    0.5.1
+Version:    0.5.2
 Release:    1
 License:    GPLv3
 URL:        https://github.com/psyhlo/car-hotspot
@@ -170,6 +170,14 @@ exit 0
 %endif
 
 %changelog
+* Fri Nov 27 2026 Milen <milen@github.com> - 0.5.2-1
+- Fix timed RTC wakeup APPLICATION attribute (no hyphen) so 2-min grace timer fires on time in deep sleep
+- Fix systemd user service autostart toggle using EnableUnitFiles/DisableUnitFiles + Reload
+- Fix remote car selection re-arming, Wi-Fi restore retry cap, midnight log rollover, and manualOverrideOff persistence
+- Stop screen-wake & post-disconnect scan storms, run Connect() after StopDiscovery completes, and filter discovery RSSI noise
+- Cache Bluetooth power state, replace ephemeral QDBusInterface calls, and watch INI changes via QFileSystemWatcher (60s idle poll)
+- Save MainPage sliders on release, compute badge widths dynamically, and gate screenshot helper behind CARHOTSPOT_DEV_SHOTS
+
 * Sun Nov 08 2026 Milen <milen@github.com> - 0.5.1-1
 - Implement active Bluetooth discovery pulse (12s scan) on car reconnect triggers, charger attach, and display wake to wake baseband and reliably capture short page bursts from car kits (e.g. CAR MA7)
 - Follow up discovery pulse with proactive connection retry if car has not completed incoming connection
