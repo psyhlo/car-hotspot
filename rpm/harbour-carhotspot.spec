@@ -1,6 +1,6 @@
 Name:       harbour-carhotspot
 Summary:    Car Hotspot for Sailfish OS
-Version:    0.6.0
+Version:    0.6.1
 Release:    1
 License:    GPLv3
 URL:        https://github.com/psyhlo/car-hotspot
@@ -88,6 +88,10 @@ desktop-file-install --dir %{buildroot}%{_datadir}/applications \
   service/harbour-carhotspot-daemon.desktop
 install -m 644 -D service/harbour-carhotspot.service \
   %{buildroot}/usr/lib/systemd/user/harbour-carhotspot.service
+install -m 644 -D service/90-harbour-carhotspot-ap0.rules \
+  %{buildroot}/etc/udev/rules.d/90-harbour-carhotspot-ap0.rules
+install -m 755 -D service/harbour-carhotspot-ap0-mac \
+  %{buildroot}/usr/libexec/harbour-carhotspot-ap0-mac
 %endif
 
 # Strip debug symbols so the Harbour RPM validator and rpmlint report a clean binary
@@ -105,6 +109,8 @@ install -m 644 -D service/harbour-carhotspot.service \
 %if %{with_service}
 %{_datadir}/applications/harbour-carhotspot-daemon.desktop
 /usr/lib/systemd/user/harbour-carhotspot.service
+/etc/udev/rules.d/90-harbour-carhotspot-ap0.rules
+/usr/libexec/harbour-carhotspot-ap0-mac
 %endif
 
 # Both scriptlets exist only in the OpenRepos flavour: Jolla's RPM validator rejects
@@ -150,6 +156,7 @@ for H in /home/*/; do
         su -s /bin/sh "$U" -c "XDG_RUNTIME_DIR=/run/user/$UID_NUM DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$UID_NUM/dbus/user_bus_socket systemctl --user daemon-reload; XDG_RUNTIME_DIR=/run/user/$UID_NUM DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$UID_NUM/dbus/user_bus_socket systemctl --user --loglevel=err --no-pager start harbour-carhotspot.service" >/dev/null 2>&1
     fi
 done
+udevadm control --reload-rules >/dev/null 2>&1 || true
 exit 0
 
 %preun
@@ -167,9 +174,16 @@ if [ "$1" = "0" ]; then
     done
 fi
 exit 0
+
+%postun
+udevadm control --reload-rules >/dev/null 2>&1 || true
+exit 0
 %endif
 
 %changelog
+* Mon Dec 07 2026 Milen <milen@github.com> - 0.6.1-1
+- Add OpenRepos-only opt-in Fixed Hotspot MAC address toggle (udev rule + /usr/libexec/harbour-carhotspot-ap0-mac) to keep a constant ap0 BSSID across restarts
+
 * Mon Nov 30 2026 Milen <milen@github.com> - 0.6.0-1
 - Add live Connected Hotspot Clients list (ConnMan GetTetheringClientsDetails + TetheringClientsChanged), MAC blocklist with optional auto-stop, Hotspot restart, and password rotation in Manual Control & Diagnostics
 - Fix timed RTC deep-sleep wakeup using next_bootup_event + wall-clock deadline check so the 2-min grace timer fires on time

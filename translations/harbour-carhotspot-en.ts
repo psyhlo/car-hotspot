@@ -637,5 +637,13 @@
         <source>Clear Blocked List</source>
         <translation>Clear Blocked List</translation>
     </message>
+    <message>
+        <source>Fixed Hotspot MAC address</source>
+        <translation>Fixed Hotspot MAC address</translation>
+    </message>
+    <message>
+        <source>Keep a constant Hotspot BSSID (derived from Wi-Fi hardware MAC) so car head units reconnect faster. Applies on next Hotspot start.</source>
+        <translation>Keep a constant Hotspot BSSID (derived from Wi-Fi hardware MAC) so car head units reconnect faster. Applies on next Hotspot start.</translation>
+    </message>
 </context>
 </TS>

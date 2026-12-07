@@ -18,7 +18,9 @@
 | `harbour-carhotspot.desktop` | Harbour Sailjail profile (`Permissions=Bluetooth;Internet`). |
 | `harbour-carhotspot-service.desktop` | OpenRepos UI Sailjail profile (`Permissions=Bluetooth;Internet;AppLaunch`). |
 | `service/harbour-carhotspot-daemon.desktop` | OpenRepos daemon Sailjail profile (`Permissions=Bluetooth;Internet`). |
-| `service/harbour-carhotspot.service` | `systemd --user` unit running `sailjail -p harbour-carhotspot-daemon.desktop -- /usr/bin/harbour-carhotspot --daemon`. |
+| `service/harbour-carhotspot.service` | `systemd --user` unit running `harbour-carhotspot --daemon`. |
+| `service/90-harbour-carhotspot-ap0.rules` | OpenRepos-only `udev` rule triggering `/usr/libexec/harbour-carhotspot-ap0-mac` on `ap0` creation. |
+| `service/harbour-carhotspot-ap0-mac` | OpenRepos-only helper script that fixes `ap0` MAC to `02:<wlan0-tail>` when `fixedHotspotMac=true` in `carhotspot.ini`. |
 | `rpm/harbour-carhotspot.spec` | Unified spec supporting `%with_service 0` (Harbour) and `%with_service 1` (OpenRepos). |
 | `build-hotspot.sh` | Master build, validation (`sfdk check`), packaging, and device deploy script. |
 

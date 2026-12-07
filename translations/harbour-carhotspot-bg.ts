@@ -641,5 +641,13 @@
         <source>Clear Blocked List</source>
         <translation>Изчисти списъка с блокирани</translation>
     </message>
+    <message>
+        <source>Fixed Hotspot MAC address</source>
+        <translation>Фиксиран MAC адрес на хотспота</translation>
+    </message>
+    <message>
+        <source>Keep a constant Hotspot BSSID (derived from Wi-Fi hardware MAC) so car head units reconnect faster. Applies on next Hotspot start.</source>
+        <translation>Запазва постоянен BSSID на хотспота (базиран на хардуерния Wi-Fi MAC), за да се свързва колата по-бързо. Важи от следващото пускане на хотспота.</translation>
+    </message>
 </context>
 </TS>

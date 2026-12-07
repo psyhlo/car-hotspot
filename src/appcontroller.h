@@ -47,6 +47,7 @@ class AppController : public QObject
     Q_PROPERTY(bool vibrateOnConnect READ vibrateOnConnect WRITE setVibrateOnConnect NOTIFY vibrateOnConnectChanged)
     Q_PROPERTY(QStringList blockedHotspotMacs READ blockedHotspotMacs NOTIFY blockedHotspotMacsChanged)
     Q_PROPERTY(bool autoStopOnBlockedClient READ autoStopOnBlockedClient WRITE setAutoStopOnBlockedClient NOTIFY autoStopOnBlockedClientChanged)
+    Q_PROPERTY(bool fixedHotspotMac READ fixedHotspotMac WRITE setFixedHotspotMac NOTIFY fixedHotspotMacChanged)
     Q_PROPERTY(QString logStatus READ logStatus NOTIFY logStatusChanged)
 
 public:
@@ -119,6 +120,8 @@ public:
     QStringList blockedHotspotMacs() const { return m_blockedHotspotMacs; }
     bool autoStopOnBlockedClient() const { return m_autoStopOnBlockedClient; }
     void setAutoStopOnBlockedClient(bool enabled);
+    bool fixedHotspotMac() const { return m_fixedHotspotMac; }
+    void setFixedHotspotMac(bool enabled);
     Q_INVOKABLE bool isHotspotMacBlocked(const QString &mac) const;
     Q_INVOKABLE void blockHotspotMac(const QString &mac);
     Q_INVOKABLE void unblockHotspotMac(const QString &mac);
@@ -166,6 +169,7 @@ signals:
     void vibrateOnConnectChanged(bool enabled);
     void blockedHotspotMacsChanged();
     void autoStopOnBlockedClientChanged(bool enabled);
+    void fixedHotspotMacChanged(bool enabled);
     void logStatusChanged(const QString &log);
 
 private slots:
@@ -301,6 +305,7 @@ private:
     QSet<QString> m_blockedHotspotMacsSet;
     QSet<QString> m_notifiedBlockedMacs;
     bool m_autoStopOnBlockedClient = false;
+    bool m_fixedHotspotMac = false;
     QString m_logStatus;
 };
 

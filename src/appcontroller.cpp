@@ -679,6 +679,12 @@ void AppController::loadSettings()
         emit autoStopOnBlockedClientChanged(m_autoStopOnBlockedClient);
     }
 
+    const bool fixedMac = m_settings.value("fixedHotspotMac", false).toBool();
+    if (m_fixedHotspotMac != fixedMac) {
+        m_fixedHotspotMac = fixedMac;
+        emit fixedHotspotMacChanged(m_fixedHotspotMac);
+    }
+
     m_bluetooth.setTargetDevices(m_targetAddresses);
     m_lastSavedTargets = m_targetAddresses;
 }
@@ -709,6 +715,7 @@ void AppController::saveSettings()
     m_settings.setValue("manualHotspotOverrideOff", m_manualOverrideOff);
     m_settings.setValue("blockedHotspotMacs", m_blockedHotspotMacs);
     m_settings.setValue("autoStopOnBlockedClient", m_autoStopOnBlockedClient);
+    m_settings.setValue("fixedHotspotMac", m_fixedHotspotMac);
     m_settings.sync();
     hasSettingsFileChanged();
 
@@ -1433,6 +1440,18 @@ void AppController::setAutoStopOnBlockedClient(bool enabled)
         if (enabled) {
             onTetheringClientsChanged();
         }
+    }
+}
+
+void AppController::setFixedHotspotMac(bool enabled)
+{
+    if (m_fixedHotspotMac != enabled) {
+        m_fixedHotspotMac = enabled;
+        saveSettings();
+        emit fixedHotspotMacChanged(m_fixedHotspotMac);
+        appendLog(QString("[%1] Fixed Hotspot MAC address: %2")
+                      .arg(QDateTime::currentDateTime().toString("hh:mm:ss"),
+                           enabled ? QStringLiteral("YES") : QStringLiteral("NO")));
     }
 }
 

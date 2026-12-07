@@ -1,0 +1,1 @@
+ACTION=="add", SUBSYSTEM=="net", KERNEL=="ap0", RUN+="/usr/libexec/harbour-carhotspot-ap0-mac"

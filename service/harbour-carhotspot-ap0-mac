@@ -1,0 +1,44 @@
+#!/bin/sh
+# Fix ap0 Wi-Fi Hotspot MAC (BSSID) when enabled in Car Hotspot (OpenRepos).
+# Reads carhotspot.ini safely without sourcing/evaluating it.
+
+ENABLED=0
+for INI in /home/*/.config/harbour-carhotspot/harbour-carhotspot/carhotspot.ini; do
+    [ -r "$INI" ] || continue
+    if grep -qiE '^[[:space:]]*fixedHotspotMac[[:space:]]*=[[:space:]]*(true|1)[[:space:]]*$' "$INI"; then
+        ENABLED=1
+        break
+    fi
+done
+[ "$ENABLED" = "1" ] || exit 0
+
+MAC=""
+if [ -r /sys/class/net/wlan0/address ]; then
+    BASE_MAC="$(tr '[:upper:]' '[:lower:]' < /sys/class/net/wlan0/address | tr -d '[:space:]')"
+    case "$BASE_MAC" in
+        [0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f])
+            # Derive a locally administered unicast BSSID from the hardware wlan0 MAC
+            MAC="02:${BASE_MAC#??:}"
+            ;;
+    esac
+fi
+
+[ -n "$MAC" ] || MAC="02:56:a8:ca:40:01"
+
+if [ -x /usr/sbin/ip ]; then
+    /usr/sbin/ip link set dev ap0 address "$MAC" && exit 0
+elif [ -x /sbin/ip ]; then
+    /sbin/ip link set dev ap0 address "$MAC" && exit 0
+fi
+
+if [ -x /sbin/ifconfig ]; then
+    /sbin/ifconfig ap0 hw ether "$MAC" && exit 0
+elif [ -x /usr/sbin/ifconfig ]; then
+    /usr/sbin/ifconfig ap0 hw ether "$MAC" && exit 0
+fi
+
+if [ -x /bin/busybox ]; then
+    /bin/busybox ip link set dev ap0 address "$MAC" && exit 0
+fi
+
+exit 0

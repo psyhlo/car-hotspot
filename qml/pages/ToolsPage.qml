@@ -166,6 +166,14 @@ Page {
                          : "")
             }
 
+            TextSwitch {
+                visible: appController.serviceBuild
+                text: qsTr("Fixed Hotspot MAC address")
+                description: qsTr("Keep a constant Hotspot BSSID (derived from Wi-Fi hardware MAC) so car head units reconnect faster. Applies on next Hotspot start.")
+                checked: appController.fixedHotspotMac
+                onCheckedChanged: appController.fixedHotspotMac = checked
+            }
+
             SectionHeader {
                 text: qsTr("Connected Hotspot Clients (%1)").arg(hotspotManager.tetheringClientsCount)
             }
