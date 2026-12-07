@@ -226,6 +226,13 @@ Page {
             }
 
             TextSwitch {
+                text: qsTr("Active Bluetooth scanning")
+                description: qsTr("Off by default (passive D-Bus mode). Enable only if your car does not connect to the phone automatically.")
+                checked: appController.activeCarScan
+                onCheckedChanged: appController.activeCarScan = checked
+            }
+
+            TextSwitch {
                 text: qsTr("Auto-enable Mobile Data")
                 description: qsTr("Ensure cellular data connection is active when starting Hotspot")
                 checked: appController.enableCellularAuto

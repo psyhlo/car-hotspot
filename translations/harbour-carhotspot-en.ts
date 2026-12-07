@@ -117,6 +117,22 @@
         <source>Background automation needs the OpenRepos version</source>
         <translation>Background automation needs the OpenRepos version</translation>
     </message>
+    <message>
+        <source>Blocked Hotspot client</source>
+        <translation>Blocked Hotspot client</translation>
+    </message>
+    <message>
+        <source>%1 connected to your Hotspot.</source>
+        <translation>%1 connected to your Hotspot.</translation>
+    </message>
+    <message>
+        <source>Hotspot password updated</source>
+        <translation>Hotspot password updated</translation>
+    </message>
+    <message>
+        <source>New password: %1</source>
+        <translation>New password: %1</translation>
+    </message>
 </context>
 <context>
     <name>CoverPage</name>
@@ -470,6 +486,14 @@
         <source>Open OpenRepos page</source>
         <translation>Open OpenRepos page</translation>
     </message>
+    <message>
+        <source>Active Bluetooth scanning</source>
+        <translation>Active Bluetooth scanning</translation>
+    </message>
+    <message>
+        <source>Off by default (passive D-Bus mode). Enable only if your car does not connect to the phone automatically.</source>
+        <translation>Off by default (passive D-Bus mode). Enable only if your car does not connect to the phone automatically.</translation>
+    </message>
 </context>
 <context>
     <name>ToolsPage</name>
@@ -552,6 +576,66 @@
     <message>
         <source>Open OpenRepos page</source>
         <translation>Open OpenRepos page</translation>
+    </message>
+    <message>
+        <source>Restart Hotspot</source>
+        <translation>Restart Hotspot</translation>
+    </message>
+    <message>
+        <source>New Password</source>
+        <translation>New Password</translation>
+    </message>
+    <message>
+        <source>SSID: %1</source>
+        <translation>SSID: %1</translation>
+    </message>
+    <message>
+        <source>Password: %1</source>
+        <translation>Password: %1</translation>
+    </message>
+    <message>
+        <source>Connected Hotspot Clients (%1)</source>
+        <translation>Connected Hotspot Clients (%1)</translation>
+    </message>
+    <message>
+        <source>No clients currently connected to the hotspot.</source>
+        <translation>No clients currently connected to the hotspot.</translation>
+    </message>
+    <message>
+        <source>Hotspot is currently inactive.</source>
+        <translation>Hotspot is currently inactive.</translation>
+    </message>
+    <message>
+        <source>Pending IP</source>
+        <translation>Pending IP</translation>
+    </message>
+    <message>
+        <source>BLOCKED</source>
+        <translation>BLOCKED</translation>
+    </message>
+    <message>
+        <source>Unblock</source>
+        <translation>Unblock</translation>
+    </message>
+    <message>
+        <source>Block</source>
+        <translation>Block</translation>
+    </message>
+    <message>
+        <source>Auto-stop Hotspot on blocked client</source>
+        <translation>Auto-stop Hotspot on blocked client</translation>
+    </message>
+    <message>
+        <source>Sailfish OS does not allow kicking individual Wi-Fi clients without root. Blocking a MAC sends an alert and, if enabled, stops the hotspot; use Restart Hotspot or New Password to drop unwanted clients immediately.</source>
+        <translation>Sailfish OS does not allow kicking individual Wi-Fi clients without root. Blocking a MAC sends an alert and, if enabled, stops the hotspot; use Restart Hotspot or New Password to drop unwanted clients immediately.</translation>
+    </message>
+    <message>
+        <source>Blocked Hotspot MACs (%1)</source>
+        <translation>Blocked Hotspot MACs (%1)</translation>
+    </message>
+    <message>
+        <source>Clear Blocked List</source>
+        <translation>Clear Blocked List</translation>
     </message>
 </context>
 </TS>

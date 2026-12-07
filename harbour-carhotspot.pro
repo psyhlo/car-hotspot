@@ -7,7 +7,7 @@ isEmpty(APP_VERSION): APP_VERSION = 0.0.0
 DEFINES += APP_VERSION=$$APP_VERSION
 
 CONFIG += sailfishapp c++17
-QT += core gui qml quick dbus
+QT += core gui qml quick dbus network
 
 # Two distribution flavours of the same source tree:
 #

@@ -42,8 +42,11 @@ class AppController : public QObject
     Q_PROPERTY(int minBatteryLevel READ minBatteryLevel WRITE setMinBatteryLevel NOTIFY minBatteryLevelChanged)
     Q_PROPERTY(int stopDelayMinutes READ stopDelayMinutes WRITE setStopDelayMinutes NOTIFY stopDelayMinutesChanged)
     Q_PROPERTY(bool autoEnableBluetooth READ autoEnableBluetooth WRITE setAutoEnableBluetooth NOTIFY autoEnableBluetoothChanged)
+    Q_PROPERTY(bool activeCarScan READ activeCarScan WRITE setActiveCarScan NOTIFY activeCarScanChanged)
     Q_PROPERTY(bool enableCellularAuto READ enableCellularAuto WRITE setEnableCellularAuto NOTIFY enableCellularAutoChanged)
     Q_PROPERTY(bool vibrateOnConnect READ vibrateOnConnect WRITE setVibrateOnConnect NOTIFY vibrateOnConnectChanged)
+    Q_PROPERTY(QStringList blockedHotspotMacs READ blockedHotspotMacs NOTIFY blockedHotspotMacsChanged)
+    Q_PROPERTY(bool autoStopOnBlockedClient READ autoStopOnBlockedClient WRITE setAutoStopOnBlockedClient NOTIFY autoStopOnBlockedClientChanged)
     Q_PROPERTY(QString logStatus READ logStatus NOTIFY logStatusChanged)
 
 public:
@@ -104,11 +107,22 @@ public:
     bool autoEnableBluetooth() const { return m_autoEnableBluetooth; }
     void setAutoEnableBluetooth(bool enabled);
 
+    bool activeCarScan() const { return m_activeCarScan; }
+    void setActiveCarScan(bool enabled);
+
     bool enableCellularAuto() const { return m_enableCellularAuto; }
     void setEnableCellularAuto(bool enabled);
 
     bool vibrateOnConnect() const { return m_vibrateOnConnect; }
     void setVibrateOnConnect(bool enabled);
+
+    QStringList blockedHotspotMacs() const { return m_blockedHotspotMacs; }
+    bool autoStopOnBlockedClient() const { return m_autoStopOnBlockedClient; }
+    void setAutoStopOnBlockedClient(bool enabled);
+    Q_INVOKABLE bool isHotspotMacBlocked(const QString &mac) const;
+    Q_INVOKABLE void blockHotspotMac(const QString &mac);
+    Q_INVOKABLE void unblockHotspotMac(const QString &mac);
+    Q_INVOKABLE void clearBlockedHotspotMacs();
 
     QString logStatus() const { return m_logStatus; }
 
@@ -127,6 +141,8 @@ public slots:
     void checkDaemonStatus();
     void openApp();
     void restartBluetooth();
+    void restartHotspotManual();
+    void rotateHotspotPassphrase();
 
 signals:
     void requestActivateWindow();
@@ -145,8 +161,11 @@ signals:
     void minBatteryLevelChanged(int level);
     void stopDelayMinutesChanged(int minutes);
     void autoEnableBluetoothChanged(bool enabled);
+    void activeCarScanChanged(bool enabled);
     void enableCellularAutoChanged(bool enabled);
     void vibrateOnConnectChanged(bool enabled);
+    void blockedHotspotMacsChanged();
+    void autoStopOnBlockedClientChanged(bool enabled);
     void logStatusChanged(const QString &log);
 
 private slots:
@@ -156,13 +175,14 @@ private slots:
     void onRoamingChanged(bool roaming);
     void onDelayedStopTimeout();
     void onDisconnectDebounceTimeout();
+    void onTetheringClientsChanged();
     void onActivateRequested();
     void onManualToggleRequested(bool active);
     void onRemoteSettingsChanged();
     void onRemoteLog(const QString &log);
     void onRemoteDaemonState(bool active);
-    // timed cookie callback: the grace period elapsed while the device was asleep.
-    void onTimedCookie(uint cookie);
+    // timed next_bootup_event callback: check whether the grace deadline elapsed in deep sleep.
+    void onTimedWakeup(int nextBootEvent, int nextNonBootEvent);
     void onSettingsDirChanged(const QString &path);
 
 private:
@@ -178,6 +198,7 @@ private:
     bool applyHotspotToggleLocally(bool active);
     bool hasSettingsFileChanged();
     void checkPendingManualRequest();
+    void checkGraceDeadline();
     bool checkSafetyConditions(QString &reason);
     void pollTick();
     void updatePollInterval();
@@ -225,10 +246,12 @@ private:
     QSettings m_settings;
     QFileSystemWatcher *m_settingsWatcher = nullptr;
     QDateTime m_lastIniMtime;
+    qint64 m_lastIniSize = -1;
     QTimer *m_delayedStopTimer = nullptr;
     QTimer *m_disconnectDebounceTimer = nullptr;
     QTimer *m_pollTimer = nullptr;
     uint m_wakeupCookie = 0;
+    qint64 m_graceDeadlineMs = 0;
     qint64 m_lastFeedbackTime = 0;
     qint64 m_lastAutoConnectAttempt = 0;
     qint64 m_lastAutoHotspotAttempt = 0;
@@ -239,6 +262,7 @@ private:
     qint64 m_lastSettingsReload = 0;
     qint64 m_autoConnectBackoffMs = AUTO_CONNECT_BASE_MS;
     int m_autoConnectAttemptsLeft = AUTO_CONNECT_ATTEMPTS_PER_CYCLE;
+    int m_autoConnectCycleTotal = AUTO_CONNECT_ATTEMPTS_PER_CYCLE;
     bool m_autoConnectBudgetLogged = false;
     qint64 m_autoConnectBudgetSpentMs = 0;
     qint64 m_lastNoTargetLoggedMs = 0;
@@ -270,8 +294,13 @@ private:
     int m_minBatteryLevel = 20;
     int m_stopDelayMinutes = 2;
     bool m_autoEnableBluetooth = false;
+    bool m_activeCarScan = false;
     bool m_enableCellularAuto = true;
     bool m_vibrateOnConnect = true;
+    QStringList m_blockedHotspotMacs;
+    QSet<QString> m_blockedHotspotMacsSet;
+    QSet<QString> m_notifiedBlockedMacs;
+    bool m_autoStopOnBlockedClient = false;
     QString m_logStatus;
 };
 

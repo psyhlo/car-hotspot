@@ -117,6 +117,22 @@
         <source>Background automation needs the OpenRepos version</source>
         <translation>Автоматизация във фонов режим изисква версията за OpenRepos</translation>
     </message>
+    <message>
+        <source>Blocked Hotspot client</source>
+        <translation>Блокиран Hotspot клиент</translation>
+    </message>
+    <message>
+        <source>%1 connected to your Hotspot.</source>
+        <translation>%1 се свърза към вашия хотспот.</translation>
+    </message>
+    <message>
+        <source>Hotspot password updated</source>
+        <translation>Паролата на хотспота е обновена</translation>
+    </message>
+    <message>
+        <source>New password: %1</source>
+        <translation>Нова парола: %1</translation>
+    </message>
 </context>
 <context>
     <name>CoverPage</name>
@@ -472,6 +488,14 @@
         <source>Open OpenRepos page</source>
         <translation>Отваряне на страницата в OpenRepos</translation>
     </message>
+    <message>
+        <source>Active Bluetooth scanning</source>
+        <translation>Активно Bluetooth сканиране</translation>
+    </message>
+    <message>
+        <source>Off by default (passive D-Bus mode). Enable only if your car does not connect to the phone automatically.</source>
+        <translation>Изключено по подразбиране (пасивен D-Bus режим). Включете само ако колата не се свързва автоматично с телефона.</translation>
+    </message>
 </context>
 <context>
     <name>ToolsPage</name>
@@ -556,6 +580,66 @@
     <message>
         <source>Open OpenRepos page</source>
         <translation>Отваряне на страницата в OpenRepos</translation>
+    </message>
+    <message>
+        <source>Restart Hotspot</source>
+        <translation>Рестарт на хотспота</translation>
+    </message>
+    <message>
+        <source>New Password</source>
+        <translation>Нова парола</translation>
+    </message>
+    <message>
+        <source>SSID: %1</source>
+        <translation>Мрежа: %1</translation>
+    </message>
+    <message>
+        <source>Password: %1</source>
+        <translation>Парола: %1</translation>
+    </message>
+    <message>
+        <source>Connected Hotspot Clients (%1)</source>
+        <translation>Свързани Hotspot клиенти (%1)</translation>
+    </message>
+    <message>
+        <source>No clients currently connected to the hotspot.</source>
+        <translation>В момента няма свързани клиенти към хотспота.</translation>
+    </message>
+    <message>
+        <source>Hotspot is currently inactive.</source>
+        <translation>Хотспотът в момента е неактивен.</translation>
+    </message>
+    <message>
+        <source>Pending IP</source>
+        <translation>Изчаква IP</translation>
+    </message>
+    <message>
+        <source>BLOCKED</source>
+        <translation>БЛОКИРАНО</translation>
+    </message>
+    <message>
+        <source>Unblock</source>
+        <translation>Отблокирай</translation>
+    </message>
+    <message>
+        <source>Block</source>
+        <translation>Блокирай</translation>
+    </message>
+    <message>
+        <source>Auto-stop Hotspot on blocked client</source>
+        <translation>Автоматично спиране на хотспота при блокиран клиент</translation>
+    </message>
+    <message>
+        <source>Sailfish OS does not allow kicking individual Wi-Fi clients without root. Blocking a MAC sends an alert and, if enabled, stops the hotspot; use Restart Hotspot or New Password to drop unwanted clients immediately.</source>
+        <translation>Sailfish OS не позволява прекъсване на отделни Wi-Fi клиенти без root. Блокирането на MAC адрес изпраща известие и, ако е включено, спира хотспота; използвайте Рестарт на хотспота или Нова парола за незабавно прекъсване.</translation>
+    </message>
+    <message>
+        <source>Blocked Hotspot MACs (%1)</source>
+        <translation>Блокирани Hotspot MAC адреси (%1)</translation>
+    </message>
+    <message>
+        <source>Clear Blocked List</source>
+        <translation>Изчисти списъка с блокирани</translation>
     </message>
 </context>
 </TS>

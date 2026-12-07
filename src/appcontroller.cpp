@@ -43,9 +43,9 @@ AppController::AppController(bool isDaemon, QObject *parent)
     connect(m_ipc, &CarHotspotDBusAdapter::requestActivate,
             this, &AppController::onActivateRequested);
 
-    // timed sends a `cookie` signal when a scheduled event fires. This is the only
-    // sanctioned way to be woken by the RTC out of deep sleep: no command is executed.
-    TimedDbus::listenForCookies(this, SLOT(onTimedCookie(uint)));
+    // timed emits next_bootup_event when a scheduled RTC wakeup fires, waking the
+    // process from deep sleep so checkGraceDeadline() runs on time.
+    TimedDbus::listenForWakeups(this, SLOT(onTimedWakeup(int, int)));
 
     m_delayedStopTimer = new QTimer(this);
     m_delayedStopTimer->setSingleShot(true);
@@ -97,6 +97,7 @@ AppController::AppController(bool isDaemon, QObject *parent)
         if (!handlingAutomation)
             return;
 
+        checkGraceDeadline();
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         if (m_autoEnableBluetooth && !m_bluetooth.isBluetoothPowered()) {
             m_bluetooth.ensureBluetoothPowered();
@@ -135,13 +136,26 @@ AppController::AppController(bool isDaemon, QObject *parent)
         appendLog(QString("[%1] WARNING: %2").arg(QDateTime::currentDateTime().toString("hh:mm:ss"), reason));
         sendNotification(tr("Hotspot problem"), reason);
     });
+    connect(&m_hotspot, &HotspotManager::tetheringClientsChanged,
+            this, &AppController::onTetheringClientsChanged);
+    connect(&m_hotspot, &HotspotManager::wifiClientConnectedChanged, this, [this](bool connected) {
+        if (!connected && m_activeCarScan && handlesAutomation() && m_autoToggle
+                && m_bluetooth.isBluetoothPowered()
+                && !m_bluetooth.isTargetConnected()
+                && !m_hotspot.isHotspotActive()) {
+            maybeRearmAutoConnect(tr("left Wi-Fi"));
+        }
+    });
 
     loadSettings();
     hasSettingsFileChanged();
 
     m_settingsWatcher = new QFileSystemWatcher(this);
     m_settingsWatcher->addPath(QFileInfo(carhotspotSettingsFilePath()).absolutePath());
+    m_settingsWatcher->addPath(carhotspotSettingsFilePath());
     connect(m_settingsWatcher, &QFileSystemWatcher::directoryChanged,
+            this, &AppController::onSettingsDirChanged);
+    connect(m_settingsWatcher, &QFileSystemWatcher::fileChanged,
             this, &AppController::onSettingsDirChanged);
 
     // OpenRepos build: make sure the user service really runs when the user asked for
@@ -247,9 +261,11 @@ bool AppController::hasSettingsFileChanged()
     if (!fi.exists())
         return false;
     const QDateTime mtime = fi.lastModified();
-    if (m_lastIniMtime.isValid() && mtime == m_lastIniMtime)
+    const qint64 size = fi.size();
+    if (m_lastIniMtime.isValid() && mtime == m_lastIniMtime && size == m_lastIniSize)
         return false;
     m_lastIniMtime = mtime;
+    m_lastIniSize = size;
     return true;
 }
 
@@ -274,21 +290,27 @@ void AppController::checkPendingManualRequest()
 void AppController::onSettingsDirChanged(const QString &path)
 {
     Q_UNUSED(path);
-    if (!hasSettingsFileChanged())
-        return;
+    const QString iniPath = carhotspotSettingsFilePath();
+    if (m_settingsWatcher && QFileInfo::exists(iniPath) && !m_settingsWatcher->files().contains(iniPath)) {
+        m_settingsWatcher->addPath(iniPath);
+    }
 
     if (m_isDaemon) {
+        // Always check for a pending manual request on fs events (same-second writes can share mtime)
         checkPendingManualRequest();
-        m_settings.sync();
-        loadSettings();
-        m_lastSettingsReload = QDateTime::currentMSecsSinceEpoch();
-    } else {
+        if (hasSettingsFileChanged()) {
+            m_settings.sync();
+            loadSettings();
+            m_lastSettingsReload = QDateTime::currentMSecsSinceEpoch();
+        }
+    } else if (hasSettingsFileChanged()) {
         reloadSharedLog();
     }
 }
 
 void AppController::pollTick()
 {
+    checkGraceDeadline();
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
 
     if (m_isDaemon) {
@@ -388,7 +410,11 @@ void AppController::updatePollInterval()
 
 void AppController::resetAutoConnectBudget(bool withLog, const QString &reason)
 {
+    if (!m_activeCarScan) {
+        return;
+    }
     m_autoConnectAttemptsLeft = AUTO_CONNECT_ATTEMPTS_PER_CYCLE;
+    m_autoConnectCycleTotal = AUTO_CONNECT_ATTEMPTS_PER_CYCLE;
     m_autoConnectBackoffMs = AUTO_CONNECT_BASE_MS;
     m_lastAutoConnectAttempt = 0; // Allow immediate discovery pulse so car finds wide-awake radio
     m_autoConnectBudgetLogged = false;
@@ -410,8 +436,8 @@ void AppController::resetAutoConnectBudget(bool withLog, const QString &reason)
 
 void AppController::maybeRearmAutoConnect(const QString &reason)
 {
-    if (m_autoConnectAttemptsLeft > 0) {
-        return;  // attempts are still available, nothing to re-arm
+    if (!m_activeCarScan || m_autoConnectAttemptsLeft > 0) {
+        return;  // passive mode or attempts are still available, nothing to re-arm
     }
 
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -437,7 +463,7 @@ void AppController::maybeRearmAutoConnect(const QString &reason)
 
 void AppController::attemptCarConnect()
 {
-    if (!m_autoToggle || inServiceHandoff()) {
+    if (!m_activeCarScan || !m_autoToggle || inServiceHandoff()) {
         return;
     }
     if (!m_bluetooth.isBluetoothPowered() || m_bluetooth.isTargetConnected()) {
@@ -453,6 +479,11 @@ void AppController::attemptCarConnect()
     // is exactly what makes other Bluetooth consumers (Android stacks, GLE watches) fail.
     // The car is only paged again after the hotspot goes down and the grace period expires.
     if (m_hotspot.isHotspotActive() || m_hotspot.startPending()) {
+        return;
+    }
+    // While connected to home/office Wi-Fi or during a voice call, skip blind Bluetooth scans
+    // (incoming car connections reported by BlueZ still trigger Hotspot immediately).
+    if (m_hotspot.isWifiClientConnected() || m_systemMonitor.isVoiceCallActive()) {
         return;
     }
 
@@ -490,7 +521,14 @@ void AppController::attemptCarConnect()
         if (m_autoConnectBudgetSpentMs && now - m_autoConnectBudgetSpentMs < m_autoConnectRearmMs) {
             return;  // monitor passively for now
         }
-        m_autoConnectAttemptsLeft = AUTO_CONNECT_ATTEMPTS_PER_CYCLE;
+        // Pause blind timer-based scans overnight (00:00-06:00); incoming car connections
+        // and charger plug-ins still trigger immediately.
+        if (QDateTime::currentDateTime().time().hour() < 6) {
+            return;
+        }
+        // Passive timer re-arm uses a single probe to minimize combo-chip radio time.
+        m_autoConnectAttemptsLeft = 1;
+        m_autoConnectCycleTotal = 1;
         m_autoConnectBudgetLogged = false;
         m_autoConnectBackoffMs = AUTO_CONNECT_BASE_MS;
         m_lastAutoConnectAttempt = 0;
@@ -506,8 +544,8 @@ void AppController::attemptCarConnect()
     if (logging) {
         appendLog(QString("[%1] Active scan pulse for %2 (attempt %3/%4, pulse ~6s)")
                   .arg(QDateTime::currentDateTime().toString("hh:mm:ss"), carLabel)
-                  .arg(AUTO_CONNECT_ATTEMPTS_PER_CYCLE - m_autoConnectAttemptsLeft + 1)
-                  .arg(AUTO_CONNECT_ATTEMPTS_PER_CYCLE));
+                  .arg(m_autoConnectCycleTotal - m_autoConnectAttemptsLeft + 1)
+                  .arg(m_autoConnectCycleTotal));
     }
 
     // Start short 6s discovery pulse to wake baseband, then after stopDiscovery() finishes
@@ -516,12 +554,14 @@ void AppController::attemptCarConnect()
     m_bluetooth.startDiscoveryPulse(6000);
 
     QTimer::singleShot(6300, this, [this]() {
-        if (m_autoToggle && !inServiceHandoff()
+        if (m_activeCarScan && m_autoToggle && !inServiceHandoff()
                 && !m_bluetooth.isTargetConnected()
                 && m_bluetooth.isBluetoothPowered()
                 && !m_bluetooth.isAnyOtherDeviceConnected()
                 && !m_hotspot.isHotspotActive()
-                && !m_hotspot.startPending()) {
+                && !m_hotspot.startPending()
+                && !m_hotspot.isWifiClientConnected()
+                && !m_systemMonitor.isVoiceCallActive()) {
             m_bluetooth.connectTargetDevices();
         }
     });
@@ -540,10 +580,11 @@ void AppController::attemptCarConnect()
         }
         if (!m_autoConnectBudgetLogged && logging) {
             m_autoConnectBudgetLogged = true;
-            appendLog(QString("[%1] Car scan pulse stopped after %2 attempts - waiting for BlueZ"
-                              " to report the car, next automatic attempt in %3 min")
+            appendLog(QString("[%1] Car scan pulse stopped after %2 %3 - waiting for BlueZ"
+                              " to report the car, next automatic attempt in %4 min")
                       .arg(QDateTime::currentDateTime().toString("hh:mm:ss"))
-                      .arg(AUTO_CONNECT_ATTEMPTS_PER_CYCLE)
+                      .arg(m_autoConnectCycleTotal)
+                      .arg(m_autoConnectCycleTotal == 1 ? QStringLiteral("attempt") : QStringLiteral("attempts"))
                       .arg(m_autoConnectRearmMs / 60000));
         }
     }
@@ -602,6 +643,11 @@ void AppController::loadSettings()
     m_minBatteryLevel = m_settings.value("minBatteryLevel", 20).toInt();
     m_stopDelayMinutes = m_settings.value("stopDelayMinutes", 2).toInt();
     m_autoEnableBluetooth = m_settings.value("autoEnableBluetooth", false).toBool();
+    const bool nextActiveCarScan = m_settings.value("activeCarScan", false).toBool();
+    if (m_activeCarScan != nextActiveCarScan) {
+        m_activeCarScan = nextActiveCarScan;
+        emit activeCarScanChanged(m_activeCarScan);
+    }
     // Advanced option, deliberately without a toggle in the UI: page the car on a screen wake.
     m_pageOnWake = m_settings.value("pageOnWake", false).toBool();
     m_enableCellularAuto = m_settings.value("enableCellularAuto", true).toBool();
@@ -609,6 +655,29 @@ void AppController::loadSettings()
     // A manual "Hotspot OFF" must survive a process restart, otherwise the automation
     // would switch the hotspot back on against the user's explicit choice.
     m_manualOverrideOff = m_settings.value("manualHotspotOverrideOff", false).toBool();
+
+    const QStringList rawBlocked = m_settings.value("blockedHotspotMacs", QStringList()).toStringList();
+    QStringList normalizedBlocked;
+    QSet<QString> blockedSet;
+    for (const QString &mac : rawBlocked) {
+        const QString clean = mac.trimmed().toUpper();
+        if (!clean.isEmpty() && !blockedSet.contains(clean)) {
+            normalizedBlocked << clean;
+            blockedSet.insert(clean);
+        }
+    }
+    const bool blockedChanged = (m_blockedHotspotMacs != normalizedBlocked);
+    m_blockedHotspotMacs = normalizedBlocked;
+    m_blockedHotspotMacsSet = blockedSet;
+    if (blockedChanged) {
+        emit blockedHotspotMacsChanged();
+    }
+
+    const bool autoStopBlocked = m_settings.value("autoStopOnBlockedClient", false).toBool();
+    if (m_autoStopOnBlockedClient != autoStopBlocked) {
+        m_autoStopOnBlockedClient = autoStopBlocked;
+        emit autoStopOnBlockedClientChanged(m_autoStopOnBlockedClient);
+    }
 
     m_bluetooth.setTargetDevices(m_targetAddresses);
     m_lastSavedTargets = m_targetAddresses;
@@ -634,9 +703,12 @@ void AppController::saveSettings()
     m_settings.setValue("minBatteryLevel", m_minBatteryLevel);
     m_settings.setValue("stopDelayMinutes", m_stopDelayMinutes);
     m_settings.setValue("autoEnableBluetooth", m_autoEnableBluetooth);
+    m_settings.setValue("activeCarScan", m_activeCarScan);
     m_settings.setValue("enableCellularAuto", m_enableCellularAuto);
     m_settings.setValue("vibrateOnConnect", m_vibrateOnConnect);
     m_settings.setValue("manualHotspotOverrideOff", m_manualOverrideOff);
+    m_settings.setValue("blockedHotspotMacs", m_blockedHotspotMacs);
+    m_settings.setValue("autoStopOnBlockedClient", m_autoStopOnBlockedClient);
     m_settings.sync();
     hasSettingsFileChanged();
 
@@ -692,6 +764,25 @@ void AppController::setAutoEnableBluetooth(bool enabled)
         appendLog(QString("[%1] Auto-enable Bluetooth: %2").arg(QDateTime::currentDateTime().toString("hh:mm:ss"), enabled ? "YES" : "NO"));
         if (enabled) {
             m_bluetooth.ensureBluetoothPowered();
+        }
+    }
+}
+
+void AppController::setActiveCarScan(bool enabled)
+{
+    if (m_activeCarScan != enabled) {
+        m_activeCarScan = enabled;
+        saveSettings();
+        emit activeCarScanChanged(m_activeCarScan);
+        appendLog(QString("[%1] Active Bluetooth scanning: %2")
+                      .arg(QDateTime::currentDateTime().toString("hh:mm:ss"),
+                           enabled ? QStringLiteral("YES") : QStringLiteral("NO (passive D-Bus mode)")));
+        if (enabled) {
+            resetAutoConnectBudget(false);
+            attemptCarConnect();
+        } else {
+            m_bluetooth.stopDiscovery();
+            updatePollInterval();
         }
     }
 }
@@ -1028,15 +1119,18 @@ void AppController::onRemoteLog(const QString &log)
     emit logStatusChanged(m_logStatus);
 }
 
-void AppController::onTimedCookie(uint cookie)
+void AppController::onTimedWakeup(int nextBootEvent, int nextNonBootEvent)
 {
-    if (cookie == 0 || m_wakeupCookie == 0 || cookie != m_wakeupCookie)
-        return;
+    Q_UNUSED(nextBootEvent);
+    Q_UNUSED(nextNonBootEvent);
+    checkGraceDeadline();
+}
 
-    m_wakeupCookie = 0;
-    // The RTC woke the device while the Qt timer was frozen by deep sleep. Run the same
-    // guarded shutdown the timer would have run.
-    onDelayedStopTimeout();
+void AppController::checkGraceDeadline()
+{
+    if (m_graceDeadlineMs > 0 && QDateTime::currentMSecsSinceEpoch() >= m_graceDeadlineMs - 1000) {
+        onDelayedStopTimeout();
+    }
 }
 
 QVariantList AppController::selectedDevices() const
@@ -1301,6 +1395,7 @@ bool AppController::applyHotspotToggleLocally(bool active)
         TimedDbus::cancelCookie(m_wakeupCookie);
         m_wakeupCookie = 0;
     }
+    m_graceDeadlineMs = 0;
 
     m_manualOverrideOff = !active;
 
@@ -1324,6 +1419,145 @@ bool AppController::applyHotspotToggleLocally(bool active)
         active ? tr("Hotspot manually enabled") : tr("Hotspot manually disabled")
     );
     return true;
+}
+
+void AppController::setAutoStopOnBlockedClient(bool enabled)
+{
+    if (m_autoStopOnBlockedClient != enabled) {
+        m_autoStopOnBlockedClient = enabled;
+        saveSettings();
+        emit autoStopOnBlockedClientChanged(m_autoStopOnBlockedClient);
+        appendLog(QString("[%1] Auto-stop on blocked Hotspot client: %2")
+                      .arg(QDateTime::currentDateTime().toString("hh:mm:ss"),
+                           enabled ? "YES" : "NO"));
+        if (enabled) {
+            onTetheringClientsChanged();
+        }
+    }
+}
+
+bool AppController::isHotspotMacBlocked(const QString &mac) const
+{
+    return m_blockedHotspotMacsSet.contains(mac.trimmed().toUpper());
+}
+
+void AppController::blockHotspotMac(const QString &mac)
+{
+    const QString clean = mac.trimmed().toUpper();
+    if (clean.isEmpty() || m_blockedHotspotMacsSet.contains(clean)) {
+        return;
+    }
+    m_blockedHotspotMacs << clean;
+    m_blockedHotspotMacsSet.insert(clean);
+    saveSettings();
+    emit blockedHotspotMacsChanged();
+    appendLog(QString("[%1] Blocked Hotspot MAC: %2")
+                  .arg(QDateTime::currentDateTime().toString("hh:mm:ss"), clean));
+    onTetheringClientsChanged();
+}
+
+void AppController::unblockHotspotMac(const QString &mac)
+{
+    const QString clean = mac.trimmed().toUpper();
+    if (!m_blockedHotspotMacsSet.contains(clean)) {
+        return;
+    }
+    m_blockedHotspotMacs.removeAll(clean);
+    m_blockedHotspotMacsSet.remove(clean);
+    m_notifiedBlockedMacs.remove(clean);
+    saveSettings();
+    emit blockedHotspotMacsChanged();
+    appendLog(QString("[%1] Unblocked Hotspot MAC: %2")
+                  .arg(QDateTime::currentDateTime().toString("hh:mm:ss"), clean));
+}
+
+void AppController::clearBlockedHotspotMacs()
+{
+    if (m_blockedHotspotMacs.isEmpty()) {
+        return;
+    }
+    m_blockedHotspotMacs.clear();
+    m_blockedHotspotMacsSet.clear();
+    m_notifiedBlockedMacs.clear();
+    saveSettings();
+    emit blockedHotspotMacsChanged();
+    appendLog(QString("[%1] Cleared blocked Hotspot MAC list")
+                  .arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
+}
+
+void AppController::onTetheringClientsChanged()
+{
+    if (!handlesAutomation()) {
+        return;
+    }
+
+    const QVariantList clients = m_hotspot.tetheringClients();
+    QSet<QString> currentBlockedConnected;
+    bool shouldAutoStop = false;
+
+    for (const QVariant &item : clients) {
+        const QVariantMap client = item.toMap();
+        const QString mac = client.value(QStringLiteral("mac")).toString().trimmed().toUpper();
+        if (mac.isEmpty() || !m_blockedHotspotMacsSet.contains(mac)) {
+            continue;
+        }
+        currentBlockedConnected.insert(mac);
+        const QString ip = client.value(QStringLiteral("address")).toString();
+        const QString label = ip.isEmpty() ? mac : QStringLiteral("%1 (%2)").arg(mac, ip);
+
+        if (!m_notifiedBlockedMacs.contains(mac)) {
+            m_notifiedBlockedMacs.insert(mac);
+            appendLog(QString("[%1] WARNING: Blocked Hotspot client connected: %2")
+                          .arg(QDateTime::currentDateTime().toString("hh:mm:ss"), label));
+            sendNotification(tr("Blocked Hotspot client"),
+                             tr("%1 connected to your Hotspot.").arg(label));
+        }
+        if (m_autoStopOnBlockedClient && m_hotspot.isHotspotActive()) {
+            shouldAutoStop = true;
+        }
+    }
+
+    // Forget disconnected MACs so a future reconnect triggers a fresh alert
+    for (auto it = m_notifiedBlockedMacs.begin(); it != m_notifiedBlockedMacs.end(); ) {
+        if (!currentBlockedConnected.contains(*it)) {
+            it = m_notifiedBlockedMacs.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    if (shouldAutoStop) {
+        appendLog(QString("[%1] Auto-stopping Hotspot due to blocked client")
+                      .arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
+        toggleHotspotManual(false);
+    }
+}
+
+void AppController::restartHotspotManual()
+{
+    appendLog(QString("[%1] Manual Hotspot restart requested")
+                  .arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
+    if (!m_hotspot.isHotspotActive()) {
+        toggleHotspotManual(true);
+        return;
+    }
+    toggleHotspotManual(false);
+    QTimer::singleShot(1800, this, [this]() {
+        toggleHotspotManual(true);
+    });
+}
+
+void AppController::rotateHotspotPassphrase()
+{
+    const QString nextPass = m_hotspot.rotateTetheringPassphrase();
+    appendLog(QString("[%1] Hotspot password rotated (%2 chars)")
+                  .arg(QDateTime::currentDateTime().toString("hh:mm:ss"))
+                  .arg(nextPass.length()));
+    sendNotification(tr("Hotspot password updated"),
+                     tr("New password: %1").arg(nextPass));
+    if (m_hotspot.isHotspotActive()) {
+        restartHotspotManual();
+    }
 }
 
 void AppController::appendLog(const QString &text)
@@ -1425,17 +1659,52 @@ void AppController::ensureCellularConnected()
     if (!m_enableCellularAuto)
         return;
 
-    // 1. Request cellular connection via Connectiond (Sailfish OS session service running as privileged)
+    QDBusMessage checkMsg = QDBusMessage::createMethodCall(
+        QStringLiteral("net.connman"),
+        QStringLiteral("/net/connman/technology/cellular"),
+        QStringLiteral("net.connman.Technology"),
+        QStringLiteral("GetProperties")
+    );
+    QDBusReply<QVariantMap> reply = QDBusConnection::systemBus().call(checkMsg, QDBus::Block, 1000);
+    if (reply.isValid()) {
+        const bool powered = reply.value().value(QStringLiteral("Powered"), false).toBool();
+        const bool connected = reply.value().value(QStringLiteral("Connected"), false).toBool();
+        if (powered && connected) {
+            return;
+        }
+        if (!powered) {
+            QDBusMessage cellMsg = QDBusMessage::createMethodCall(
+                QStringLiteral("net.connman"),
+                QStringLiteral("/net/connman/technology/cellular"),
+                QStringLiteral("net.connman.Technology"),
+                QStringLiteral("SetProperty")
+            );
+            cellMsg << QStringLiteral("Powered") << QVariant::fromValue(QDBusVariant(true));
+            QDBusConnection::systemBus().asyncCall(cellMsg);
+        }
+        if (!connected) {
+            QDBusMessage connMsg = QDBusMessage::createMethodCall(
+                QStringLiteral("com.jolla.Connectiond"),
+                QStringLiteral("/Connectiond"),
+                QStringLiteral("com.jolla.Connectiond"),
+                QStringLiteral("connectToType")
+            );
+            connMsg << QStringLiteral("cellular");
+            QDBusConnection::sessionBus().asyncCall(connMsg);
+        }
+        return;
+    }
+
+    // Fallback if ConnMan GetProperties failed: trigger both asynchronously
     QDBusMessage connMsg = QDBusMessage::createMethodCall(
-        "com.jolla.Connectiond",
-        "/Connectiond",
-        "com.jolla.Connectiond",
-        "connectToType"
+        QStringLiteral("com.jolla.Connectiond"),
+        QStringLiteral("/Connectiond"),
+        QStringLiteral("com.jolla.Connectiond"),
+        QStringLiteral("connectToType")
     );
     connMsg << QStringLiteral("cellular");
     QDBusConnection::sessionBus().asyncCall(connMsg);
 
-    // 2. Enable cellular technology via ConnMan
     QDBusMessage cellMsg = QDBusMessage::createMethodCall(
         QStringLiteral("net.connman"),
         QStringLiteral("/net/connman/technology/cellular"),
@@ -1484,12 +1753,13 @@ void AppController::onTargetConnectionChanged(bool connected)
         }
 
         // 2. If a delayed shutdown grace timer was ticking (driver returned within grace period):
-        if ((m_delayedStopTimer && m_delayedStopTimer->isActive()) || m_wakeupCookie > 0) {
+        if ((m_delayedStopTimer && m_delayedStopTimer->isActive()) || m_wakeupCookie > 0 || m_graceDeadlineMs > 0) {
             if (m_delayedStopTimer) m_delayedStopTimer->stop();
             if (m_wakeupCookie > 0) {
                 TimedDbus::cancelCookie(m_wakeupCookie);
                 m_wakeupCookie = 0;
             }
+            m_graceDeadlineMs = 0;
             appendLog(QString("[%1] Reconnected to %2 within grace period. Hotspot maintained.").arg(timestamp, carLabel));
             // Hotspot was already active! Do NOT vibrate, do NOT send annoying popup notification.
             return;
@@ -1564,6 +1834,7 @@ void AppController::onDisconnectDebounceTimeout()
         if (m_stopDelayMinutes > 0) {
             appendLog(QString("[%1] Starting turn-off grace timer (%2 min)...").arg(timestamp).arg(m_stopDelayMinutes));
             sendNotification(tr("Car Hotspot"), tr("%1 disconnected. Hotspot will turn OFF in %2 min").arg(carLabel).arg(m_stopDelayMinutes));
+            m_graceDeadlineMs = QDateTime::currentMSecsSinceEpoch() + qint64(m_stopDelayMinutes) * 60 * 1000;
             m_delayedStopTimer->start(m_stopDelayMinutes * 60 * 1000);
             updatePollInterval();
             if (m_wakeupCookie > 0) {
@@ -1587,10 +1858,15 @@ void AppController::onDelayedStopTimeout()
         return;
     }
 
+    if (m_delayedStopTimer && m_delayedStopTimer->isActive()) {
+        m_delayedStopTimer->stop();
+    }
+    m_graceDeadlineMs = 0;
     if (m_wakeupCookie > 0) {
         TimedDbus::cancelCookie(m_wakeupCookie);
         m_wakeupCookie = 0;
     }
+    m_graceDeadlineMs = 0;
 
     QString timestamp = QDateTime::currentDateTime().toString("hh:mm:ss");
     QString carLabel = !m_lastConnectedCarLabel.isEmpty() ? m_lastConnectedCarLabel : (!m_targetName.isEmpty() ? m_targetName : "Car");
@@ -1617,10 +1893,15 @@ void AppController::onBatteryChanged(int percentage, bool charging)
     if (charging && !m_wasCharging) {
         m_wasCharging = true;
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        if (m_autoToggle && !inServiceHandoff()
+        if (m_activeCarScan && m_autoToggle && !inServiceHandoff()
                 && m_bluetooth.isBluetoothPowered()
                 && !m_bluetooth.isTargetConnected()
                 && !m_bluetooth.isAnyOtherDeviceConnected()
+                && !m_hotspot.isHotspotActive()
+                && !m_hotspot.startPending()
+                && !m_hotspot.isWifiClientConnected()
+                && !m_systemMonitor.isUsbPcConnected()
+                && !m_systemMonitor.isVoiceCallActive()
                 && (now - m_lastChargerRearmMs >= 180000)) {
             m_lastChargerRearmMs = now;
             resetAutoConnectBudget(true, tr("charger connected"));

@@ -1,7 +1,11 @@
 #include "hotspotmanager.h"
+#include <QtDBus/QDBusArgument>
+#include <QtDBus/QDBusPendingCall>
+#include <QtDBus/QDBusPendingCallWatcher>
 #include <QtDBus/QDBusReply>
 #include <QDateTime>
 #include <QSettings>
+#include <QUuid>
 
 #include "carhotspotsettings.h"
 #include <QTimer>
@@ -22,7 +26,7 @@ static QVariantMap getWifiTechProperties(bool *ok = nullptr)
     return reply.isValid() ? reply.value() : QVariantMap();
 }
 
-static void setWifiTechPropertyAsync(const QString &name, bool value)
+static void setWifiTechPropertyAsync(const QString &name, const QVariant &value)
 {
     QDBusMessage msg = QDBusMessage::createMethodCall(
         QStringLiteral("net.connman"),
@@ -32,6 +36,58 @@ static void setWifiTechPropertyAsync(const QString &name, bool value)
     );
     msg << name << QVariant::fromValue(QDBusVariant(value));
     QDBusConnection::systemBus().asyncCall(msg);
+}
+
+static QVariantMap dbusArgToVariantMap(const QVariant &value)
+{
+    if (value.canConvert<QDBusVariant>()) {
+        return dbusArgToVariantMap(value.value<QDBusVariant>().variant());
+    }
+    if (value.type() == QVariant::Map) {
+        return value.toMap();
+    }
+    if (value.canConvert<QDBusArgument>()) {
+        const QDBusArgument arg = value.value<QDBusArgument>();
+        if (arg.currentType() == QDBusArgument::MapType) {
+            QVariantMap map;
+            arg.beginMap();
+            while (!arg.atEnd()) {
+                arg.beginMapEntry();
+                QString key;
+                QDBusVariant val;
+                arg >> key >> val;
+                map.insert(key, val.variant());
+                arg.endMapEntry();
+            }
+            arg.endMap();
+            return map;
+        }
+    }
+    return QVariantMap();
+}
+
+static QString tetheringTechName(int tech)
+{
+    switch (tech) {
+    case 2: return QStringLiteral("ethernet");
+    case 3: return QStringLiteral("wifi");
+    case 4: return QStringLiteral("bluetooth");
+    case 8: return QStringLiteral("usb");
+    default: return QStringLiteral("other");
+    }
+}
+
+static QString tetheringBandLabel(int tech, int version)
+{
+    if (tech != 3) {
+        return QString();
+    }
+    switch (version) {
+    case 2: return QStringLiteral("2.4 GHz");
+    case 5: return QStringLiteral("5 GHz");
+    case 6: return QStringLiteral("6 GHz");
+    default: return QString();
+    }
 }
 
 HotspotManager::HotspotManager(QObject *parent)
@@ -55,7 +111,18 @@ HotspotManager::HotspotManager(QObject *parent)
         SLOT(onPropertyChanged(QString, QDBusVariant))
     );
 
+    // ConnMan Manager tethering client notifications (available to unprivileged clients)
+    QDBusConnection::systemBus().connect(
+        "net.connman",
+        "/",
+        "net.connman.Manager",
+        "TetheringClientsChanged",
+        this,
+        SLOT(onTetheringClientsChanged(QStringList, QStringList))
+    );
+
     checkStatus();
+    refreshTetheringClients();
 }
 
 bool HotspotManager::queryWifiPoweredState()
@@ -73,11 +140,24 @@ void HotspotManager::enableWifiTetheringDbus()
         return;
     }
 
-    // 1. Ask Connectiond first (it also brings up cellular data + DHCP/NAT for the
-    // shared connection). Inside a Sailjail sandbox com.jolla.Connectiond is not part
-    // of the Bluetooth/Internet permission set, so this call usually fails there; that
-    // is fine because ConnMan's own Tethering property below does the actual work and
-    // Wi-Fi power restoration is handled by restoreWifiStateIfNeeded().
+    auto fallbackEnableConnman = [this, isPowered]() {
+        if (!isPowered) {
+            setWifiTechPropertyAsync(QStringLiteral("Powered"), true);
+            // Give Wi-Fi chip 650ms to power on before enabling Access Point mode
+            QTimer::singleShot(650, this, [this]() {
+                if (!m_targetHotspotState || m_isHotspotActive)
+                    return;
+                setWifiTechPropertyAsync(QStringLiteral("Tethering"), true);
+            });
+        } else {
+            setWifiTechPropertyAsync(QStringLiteral("Tethering"), true);
+        }
+    };
+
+    // 1. Ask Connectiond asynchronously first (it also brings up cellular data + DHCP/NAT for
+    // the shared connection). Inside a Sailjail sandbox com.jolla.Connectiond is not part of
+    // the Bluetooth/Internet permission set, so it fails immediately and the watcher falls back
+    // to ConnMan's own Tethering property without blocking for 2s or sending competing calls.
     if (m_watchdogRetryCount == 0 && (isPowered == m_wifiWasPowered)) {
         QDBusMessage startMsg = QDBusMessage::createMethodCall(
             QStringLiteral("com.jolla.Connectiond"),
@@ -86,34 +166,50 @@ void HotspotManager::enableWifiTetheringDbus()
             QStringLiteral("startTethering")
         );
         startMsg << QStringLiteral("wifi");
-        QDBusMessage connReply = QDBusConnection::sessionBus().call(startMsg, QDBus::Block, 2000);
-        if (connReply.type() == QDBusMessage::ErrorMessage) {
-            qDebug() << "HotspotManager: Connectiond startTethering unavailable ("
-                     << connReply.errorName() << "), relying on ConnMan Tethering property";
-        }
+        QDBusPendingCall call = QDBusConnection::sessionBus().asyncCall(startMsg, 2000);
+        QDBusPendingCallWatcher *watcher = new QDBusPendingCallWatcher(call, this);
+        connect(watcher, &QDBusPendingCallWatcher::finished, this,
+                [this, watcher, fallbackEnableConnman]() {
+            const bool failed = watcher->isError();
+            if (failed) {
+                qDebug() << "HotspotManager: Connectiond startTethering unavailable ("
+                         << watcher->error().name() << "), falling back to ConnMan Tethering";
+            }
+            watcher->deleteLater();
+            if (failed && m_targetHotspotState && !m_isHotspotActive) {
+                fallbackEnableConnman();
+            }
+        });
+        return;
     }
 
-    // 2. Direct D-Bus call to ConnMan Wi-Fi Technology (permitted by Internet/Connman permission)
-    if (!isPowered) {
-        setWifiTechPropertyAsync(QStringLiteral("Powered"), true);
-        // Give Wi-Fi chip 650ms to power on before enabling Access Point mode
-        QTimer::singleShot(650, this, [this]() {
-            if (!m_targetHotspotState || m_isHotspotActive)
-                return;
-            setWifiTechPropertyAsync(QStringLiteral("Tethering"), true);
-        });
-    } else {
-        setWifiTechPropertyAsync(QStringLiteral("Tethering"), true);
-    }
+    // 2. Direct D-Bus fallback to ConnMan Wi-Fi Technology on retries
+    fallbackEnableConnman();
 }
 
 void HotspotManager::checkStatus()
 {
-    const bool tethering = getWifiTechProperties().value(QStringLiteral("Tethering"), false).toBool();
+    const bool prevClientConnected = isWifiClientConnected();
+    const QVariantMap props = getWifiTechProperties();
+    const bool tethering = props.value(QStringLiteral("Tethering"), false).toBool();
+    const bool wifiConn = props.value(QStringLiteral("Connected"), false).toBool();
+    const QString identifier = props.value(QStringLiteral("TetheringIdentifier")).toString();
+    const QString passphrase = props.value(QStringLiteral("TetheringPassphrase")).toString();
+    if (!identifier.isEmpty() || !passphrase.isEmpty()) {
+        if (m_tetheringIdentifier != identifier || m_tetheringPassphrase != passphrase) {
+            m_tetheringIdentifier = identifier;
+            m_tetheringPassphrase = passphrase;
+            emit tetheringConfigChanged();
+        }
+    }
 
+    m_wifiConnected = wifiConn;
     if (m_isHotspotActive != tethering) {
         m_isHotspotActive = tethering;
         emit hotspotActiveChanged(m_isHotspotActive);
+    }
+    if (prevClientConnected != isWifiClientConnected()) {
+        emit wifiClientConnectedChanged(isWifiClientConnected());
     }
     const QString nextStatus = m_isHotspotActive ? QStringLiteral("Hotspot is ON") : QStringLiteral("Hotspot is OFF");
     if (m_statusMessage != nextStatus) {
@@ -219,8 +315,8 @@ void HotspotManager::setHotspotActive(bool active)
             settings.sync();
         }
 
-        // 1. Ask Connectiond to stop tethering, telling it whether Wi-Fi should stay
-        // powered. Best-effort only: it is not reachable from a sandboxed process.
+        // 1. Ask Connectiond asynchronously to stop tethering, telling it whether Wi-Fi should
+        // stay powered. Falls back to ConnMan Tethering=false if Connectiond is unavailable.
         QDBusMessage stopMsg = QDBusMessage::createMethodCall(
             QStringLiteral("com.jolla.Connectiond"),
             QStringLiteral("/Connectiond"),
@@ -228,14 +324,19 @@ void HotspotManager::setHotspotActive(bool active)
             QStringLiteral("stopTethering")
         );
         stopMsg << QStringLiteral("wifi") << m_wifiWasPowered;
-        QDBusMessage connReply = QDBusConnection::sessionBus().call(stopMsg, QDBus::Block, 2000);
-        if (connReply.type() == QDBusMessage::ErrorMessage) {
-            qDebug() << "HotspotManager: Connectiond stopTethering unavailable ("
-                     << connReply.errorName() << "), Wi-Fi power handled by restoration logic";
-        }
-
-        // 2. Direct D-Bus call to ConnMan Wi-Fi Technology as fallback
-        setWifiTechPropertyAsync(QStringLiteral("Tethering"), false);
+        QDBusPendingCall stopCall = QDBusConnection::sessionBus().asyncCall(stopMsg, 2000);
+        QDBusPendingCallWatcher *stopWatcher = new QDBusPendingCallWatcher(stopCall, this);
+        connect(stopWatcher, &QDBusPendingCallWatcher::finished, this, [this, stopWatcher]() {
+            const bool failed = stopWatcher->isError();
+            if (failed) {
+                qDebug() << "HotspotManager: Connectiond stopTethering unavailable ("
+                         << stopWatcher->error().name() << "), falling back to ConnMan";
+            }
+            stopWatcher->deleteLater();
+            if (failed && !m_targetHotspotState) {
+                setWifiTechPropertyAsync(QStringLiteral("Tethering"), false);
+            }
+        });
 
         // Single scheduled restoration check; restoreWifiStateIfNeeded retries with bounded cap
         if (!m_wifiWasPowered) {
@@ -243,8 +344,8 @@ void HotspotManager::setHotspotActive(bool active)
         }
     }
 
-    // Check status after initial 2000ms delay to give ConnMan time to change states
-    QTimer::singleShot(2000, this, &HotspotManager::checkStatus);
+    // Check status after initial delay to give ConnMan/Connectiond time to bring up or stop AP
+    QTimer::singleShot(active ? 3000 : 2000, this, &HotspotManager::checkStatus);
 }
 
 void HotspotManager::restoreWifiStateIfNeeded()
@@ -323,6 +424,7 @@ void HotspotManager::restoreWifiStateIfNeeded()
 void HotspotManager::onPropertyChanged(const QString &name, const QDBusVariant &value)
 {
     if (name == "Tethering") {
+        const bool prevClientConnected = isWifiClientConnected();
         bool tethering = value.variant().toBool();
         if (m_isHotspotActive != tethering) {
             m_isHotspotActive = tethering;
@@ -344,6 +446,16 @@ void HotspotManager::onPropertyChanged(const QString &name, const QDBusVariant &
                 m_wifiRestoreRetries = 0;
                 scheduleWifiRestore(1000);
             }
+            refreshTetheringClients();
+        }
+        if (prevClientConnected != isWifiClientConnected()) {
+            emit wifiClientConnectedChanged(isWifiClientConnected());
+        }
+    } else if (name == "Connected") {
+        const bool prevClientConnected = isWifiClientConnected();
+        m_wifiConnected = value.variant().toBool();
+        if (prevClientConnected != isWifiClientConnected()) {
+            emit wifiClientConnectedChanged(isWifiClientConnected());
         }
     } else if (name == "Powered") {
         bool powered = value.variant().toBool();
@@ -352,5 +464,149 @@ void HotspotManager::onPropertyChanged(const QString &name, const QDBusVariant &
             // If ConnMan/Connectiond re-powered Wi-Fi right after AP teardown while restoration is pending, turn it back off
             scheduleWifiRestore(500);
         }
+    } else if (name == "TetheringIdentifier") {
+        const QString id = value.variant().toString();
+        if (m_tetheringIdentifier != id) {
+            m_tetheringIdentifier = id;
+            emit tetheringConfigChanged();
+        }
+    } else if (name == "TetheringPassphrase") {
+        const QString pass = value.variant().toString();
+        if (m_tetheringPassphrase != pass) {
+            m_tetheringPassphrase = pass;
+            emit tetheringConfigChanged();
+        }
     }
+}
+
+void HotspotManager::onTetheringClientsChanged(const QStringList &, const QStringList &)
+{
+    refreshTetheringClients();
+}
+
+void HotspotManager::refreshTetheringClients()
+{
+    if (m_clientsRefreshInFlight) {
+        return;
+    }
+    m_clientsRefreshInFlight = true;
+
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        QStringLiteral("net.connman"),
+        QStringLiteral("/"),
+        QStringLiteral("net.connman.Manager"),
+        QStringLiteral("GetTetheringClientsDetails")
+    );
+    QDBusPendingCall call = QDBusConnection::systemBus().asyncCall(msg, 2000);
+    QDBusPendingCallWatcher *watcher = new QDBusPendingCallWatcher(call, this);
+    connect(watcher, &QDBusPendingCallWatcher::finished,
+            this, &HotspotManager::onTetheringDetailsFinished);
+}
+
+void HotspotManager::onTetheringDetailsFinished(QDBusPendingCallWatcher *watcher)
+{
+    if (!watcher) {
+        m_clientsRefreshInFlight = false;
+        return;
+    }
+
+    if (watcher->isError()) {
+        watcher->deleteLater();
+        // Fallback for older ConnMan versions without GetTetheringClientsDetails
+        QDBusMessage msg = QDBusMessage::createMethodCall(
+            QStringLiteral("net.connman"),
+            QStringLiteral("/"),
+            QStringLiteral("net.connman.Manager"),
+            QStringLiteral("GetTetheringClients")
+        );
+        QDBusPendingCall call = QDBusConnection::systemBus().asyncCall(msg, 2000);
+        QDBusPendingCallWatcher *fbWatcher = new QDBusPendingCallWatcher(call, this);
+        connect(fbWatcher, &QDBusPendingCallWatcher::finished,
+                this, &HotspotManager::onTetheringClientsFallbackFinished);
+        return;
+    }
+
+    m_clientsRefreshInFlight = false;
+    const QDBusMessage reply = watcher->reply();
+    watcher->deleteLater();
+
+    QVariantList nextClients;
+    if (!reply.arguments().isEmpty()) {
+        const QVariantMap detailsMap = dbusArgToVariantMap(reply.arguments().at(0));
+        for (auto it = detailsMap.constBegin(); it != detailsMap.constEnd(); ++it) {
+            const QString mac = it.key().trimmed().toUpper();
+            if (mac.isEmpty()) {
+                continue;
+            }
+            const QVariantMap info = dbusArgToVariantMap(it.value());
+            const int techCode = info.value(QStringLiteral("Technology"), 3).toInt();
+            // ConnMan may keep stale Wi-Fi DHCP leases on the bridge while Wi-Fi tethering is OFF
+            if (techCode == 3 && !m_isHotspotActive) {
+                continue;
+            }
+            const int version = info.value(QStringLiteral("Version"), 0).toInt();
+            QVariantMap entry;
+            entry.insert(QStringLiteral("mac"), mac);
+            entry.insert(QStringLiteral("address"), info.value(QStringLiteral("Address")).toString());
+            entry.insert(QStringLiteral("technology"), tetheringTechName(techCode));
+            entry.insert(QStringLiteral("band"), tetheringBandLabel(techCode, version));
+            nextClients.append(entry);
+        }
+    }
+
+    if (m_tetheringClients != nextClients) {
+        m_tetheringClients = nextClients;
+        emit tetheringClientsChanged();
+    }
+}
+
+void HotspotManager::onTetheringClientsFallbackFinished(QDBusPendingCallWatcher *watcher)
+{
+    m_clientsRefreshInFlight = false;
+    if (!watcher) {
+        return;
+    }
+
+    QVariantList nextClients;
+    if (!watcher->isError()) {
+        const QDBusReply<QStringList> reply = watcher->reply();
+        if (reply.isValid()) {
+            for (const QString &rawMac : reply.value()) {
+                const QString mac = rawMac.trimmed().toUpper();
+                if (mac.isEmpty()) {
+                    continue;
+                }
+                QVariantMap entry;
+                entry.insert(QStringLiteral("mac"), mac);
+                entry.insert(QStringLiteral("address"), QString());
+                entry.insert(QStringLiteral("technology"), QStringLiteral("wifi"));
+                entry.insert(QStringLiteral("band"), QString());
+                nextClients.append(entry);
+            }
+        }
+    }
+    watcher->deleteLater();
+
+    if (m_tetheringClients != nextClients) {
+        m_tetheringClients = nextClients;
+        emit tetheringClientsChanged();
+    }
+}
+
+QString HotspotManager::rotateTetheringPassphrase()
+{
+    static const char kAlphabet[] = "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    const int alphabetLen = int(sizeof(kAlphabet) - 1);
+    const QByteArray seed = QUuid::createUuid().toRfc4122();
+    QString nextPass;
+    nextPass.reserve(10);
+    for (int i = 0; i < 10; ++i) {
+        const unsigned char b = static_cast<unsigned char>(seed.at(i % seed.size()));
+        nextPass.append(QLatin1Char(kAlphabet[b % alphabetLen]));
+    }
+
+    setWifiTechPropertyAsync(QStringLiteral("TetheringPassphrase"), nextPass);
+    m_tetheringPassphrase = nextPass;
+    emit tetheringConfigChanged();
+    return nextPass;
 }

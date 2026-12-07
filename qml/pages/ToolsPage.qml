@@ -25,6 +25,7 @@ Page {
                 onClicked: {
                     bluetoothManager.refreshDevices()
                     hotspotManager.checkStatus()
+                    hotspotManager.refreshTetheringClients()
                     systemMonitor.refreshStatus()
                     appController.checkDaemonStatus()
                     appController.reloadSharedLog()
@@ -131,6 +132,178 @@ Page {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: hotspotManager.isHotspotActive ? qsTr("Turn Hotspot OFF") : qsTr("Turn Hotspot ON")
                 onClicked: appController.toggleHotspotManual(!hotspotManager.isHotspotActive)
+            }
+
+            Row {
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: Theme.paddingMedium
+
+                Button {
+                    preferredWidth: (toolsPage.width - 2 * Theme.horizontalPageMargin - Theme.paddingMedium) / 2
+                    text: qsTr("Restart Hotspot")
+                    onClicked: appController.restartHotspotManual()
+                }
+
+                Button {
+                    preferredWidth: (toolsPage.width - 2 * Theme.horizontalPageMargin - Theme.paddingMedium) / 2
+                    text: qsTr("New Password")
+                    onClicked: appController.rotateHotspotPassphrase()
+                }
+            }
+
+            Label {
+                visible: hotspotManager.tetheringIdentifier.length > 0
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: Theme.horizontalPageMargin
+                anchors.rightMargin: Theme.horizontalPageMargin
+                wrapMode: Text.Wrap
+                color: Theme.secondaryColor
+                font.pixelSize: Theme.fontSizeExtraSmall
+                text: qsTr("SSID: %1").arg(hotspotManager.tetheringIdentifier)
+                      + (hotspotManager.tetheringPassphrase.length > 0
+                         ? "  •  " + qsTr("Password: %1").arg(hotspotManager.tetheringPassphrase)
+                         : "")
+            }
+
+            SectionHeader {
+                text: qsTr("Connected Hotspot Clients (%1)").arg(hotspotManager.tetheringClientsCount)
+            }
+
+            Label {
+                visible: hotspotManager.tetheringClientsCount === 0
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: Theme.horizontalPageMargin
+                anchors.rightMargin: Theme.horizontalPageMargin
+                wrapMode: Text.Wrap
+                color: Theme.secondaryColor
+                font.pixelSize: Theme.fontSizeExtraSmall
+                text: hotspotManager.isHotspotActive
+                      ? qsTr("No clients currently connected to the hotspot.")
+                      : qsTr("Hotspot is currently inactive.")
+            }
+
+            Repeater {
+                model: hotspotManager.tetheringClients
+
+                delegate: Item {
+                    width: toolsPage.width
+                    height: clientRow.height + Theme.paddingSmall * 2
+
+                    property bool isBlocked: appController.blockedHotspotMacs.indexOf(modelData.mac) !== -1
+
+                    Row {
+                        id: clientRow
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: Theme.horizontalPageMargin
+                        anchors.rightMargin: Theme.horizontalPageMargin
+                        spacing: Theme.paddingSmall
+
+                        Column {
+                            width: parent.width - blockClientBtn.width - Theme.paddingSmall
+                            anchors.verticalCenter: parent.verticalCenter
+
+                            Label {
+                                width: parent.width
+                                text: (modelData.address && modelData.address.length > 0
+                                       ? modelData.address
+                                       : qsTr("Pending IP"))
+                                      + (modelData.band && modelData.band.length > 0
+                                         ? "  •  " + modelData.band
+                                         : (modelData.technology ? "  •  " + modelData.technology.toUpperCase() : ""))
+                                color: isBlocked ? "#ff6b6b" : Theme.primaryColor
+                                font.pixelSize: Theme.fontSizeSmall
+                                truncationMode: TruncationMode.Fade
+                            }
+
+                            Label {
+                                width: parent.width
+                                text: modelData.mac + (isBlocked ? "  [" + qsTr("BLOCKED") + "]" : "")
+                                color: isBlocked ? "#ff6b6b" : Theme.secondaryColor
+                                font.pixelSize: Theme.fontSizeExtraSmall
+                                truncationMode: TruncationMode.Fade
+                            }
+                        }
+
+                        Button {
+                            id: blockClientBtn
+                            preferredWidth: Theme.buttonWidthExtraSmall
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: isBlocked ? qsTr("Unblock") : qsTr("Block")
+                            onClicked: {
+                                if (isBlocked) {
+                                    appController.unblockHotspotMac(modelData.mac)
+                                } else {
+                                    appController.blockHotspotMac(modelData.mac)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            TextSwitch {
+                text: qsTr("Auto-stop Hotspot on blocked client")
+                description: qsTr("Sailfish OS does not allow kicking individual Wi-Fi clients without root. Blocking a MAC sends an alert and, if enabled, stops the hotspot; use Restart Hotspot or New Password to drop unwanted clients immediately.")
+                checked: appController.autoStopOnBlockedClient
+                onClicked: appController.setAutoStopOnBlockedClient(checked)
+            }
+
+            Column {
+                visible: appController.blockedHotspotMacs.length > 0
+                width: toolsPage.width
+                spacing: Theme.paddingSmall
+
+                Label {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: Theme.horizontalPageMargin
+                    anchors.rightMargin: Theme.horizontalPageMargin
+                    color: Theme.highlightColor
+                    font.pixelSize: Theme.fontSizeExtraSmall
+                    text: qsTr("Blocked Hotspot MACs (%1)").arg(appController.blockedHotspotMacs.length)
+                }
+
+                Repeater {
+                    model: appController.blockedHotspotMacs
+
+                    delegate: Item {
+                        width: toolsPage.width
+                        height: Math.max(blockedMacLbl.height, unblockMacBtn.height) + Theme.paddingSmall
+
+                        Label {
+                            id: blockedMacLbl
+                            anchors.left: parent.left
+                            anchors.right: unblockMacBtn.left
+                            anchors.leftMargin: Theme.horizontalPageMargin
+                            anchors.rightMargin: Theme.paddingSmall
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: modelData
+                            color: Theme.secondaryColor
+                            font.pixelSize: Theme.fontSizeExtraSmall
+                            truncationMode: TruncationMode.Fade
+                        }
+
+                        Button {
+                            id: unblockMacBtn
+                            anchors.right: parent.right
+                            anchors.rightMargin: Theme.horizontalPageMargin
+                            anchors.verticalCenter: parent.verticalCenter
+                            preferredWidth: Theme.buttonWidthExtraSmall
+                            text: qsTr("Unblock")
+                            onClicked: appController.unblockHotspotMac(modelData)
+                        }
+                    }
+                }
+
+                Button {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: qsTr("Clear Blocked List")
+                    onClicked: appController.clearBlockedHotspotMacs()
+                }
             }
 
             SectionHeader {

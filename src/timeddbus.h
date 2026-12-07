@@ -160,20 +160,10 @@ inline const QDBusArgument &operator>>(const QDBusArgument &arg, TimedEvent &e) 
 
 namespace TimedDbus {
 
-// timed EventFlags (see timed/common.h). Wakeup makes the RTC wake the device
-// out of deep sleep; Keep_Alive keeps the event alive across timed restarts;
-// Missed_If_Overdue drops the event instead of firing it late.
-static const quint32 TIMED_EVENT_FLAG_MISSED_IF_OVERDUE = 0x040;
-static const quint32 TIMED_EVENT_FLAG_WAKEUP            = 0x100;
-static const quint32 TIMED_EVENT_FLAG_KEEP_ALIVE        = 0x800;
-
-// timed ActionFlags. Send_Cookie makes timed emit its `cookie` D-Bus signal when
-// the event fires - that is the only way an unprivileged application gets an
-// alarm callback. Run_Command (0x008) is deliberately NOT used anywhere in this
-// application: it executes a shell command outside of the Sailjail sandbox, which
-// a Harbour application must not do (Base.permission includes disable-exec.inc and
-// disable-programs.inc precisely to make that impossible from inside the sandbox).
-static const quint32 TIMED_ACTION_FLAG_SEND_COOKIE = 0x4000;
+// timed EventFlags (see timed/common.h). Boot schedules a hardware RTC wakeup out of
+// deep sleep without showing an alarm icon; Keep_Alive keeps the event across timed restarts.
+static const quint32 TIMED_EVENT_FLAG_BOOT       = 0x040;
+static const quint32 TIMED_EVENT_FLAG_KEEP_ALIVE = 0x800;
 
 inline void registerTypes() {
     static bool registered = false;
@@ -192,8 +182,8 @@ inline void registerTypes() {
     }
 }
 
-// Schedules an RTC wakeup that only fires `cookie` on com.nokia.time. No command
-// string is involved, so nothing is executed outside the sandbox.
+// Schedules a hardware RTC wakeup via com.nokia.time. No command string is involved, so
+// nothing is executed outside the sandbox; timed emits next_bootup_event when it fires.
 inline uint scheduleWakeup(int seconds) {
     registerTypes();
 
@@ -201,12 +191,7 @@ inline uint scheduleWakeup(int seconds) {
     ev.ticker = static_cast<int>(QDateTime::currentMSecsSinceEpoch() / 1000) + seconds;
     ev.attr.txt.insert(QStringLiteral("APPLICATION"), QStringLiteral("carhotspot"));
     ev.attr.txt.insert(QStringLiteral("TITLE"), QStringLiteral("carhotspot_grace"));
-    ev.flags = TIMED_EVENT_FLAG_MISSED_IF_OVERDUE | TIMED_EVENT_FLAG_WAKEUP
-             | TIMED_EVENT_FLAG_KEEP_ALIVE;
-
-    TimedAction act;
-    act.flags = TIMED_ACTION_FLAG_SEND_COOKIE;
-    ev.actions.append(act);
+    ev.flags = TIMED_EVENT_FLAG_BOOT | TIMED_EVENT_FLAG_KEEP_ALIVE;
 
     QDBusMessage msg = QDBusMessage::createMethodCall(
         QStringLiteral("com.nokia.time"),
@@ -228,16 +213,15 @@ inline uint scheduleWakeup(int seconds) {
     return 0;
 }
 
-// timed reports fired cookies as `cookie(uint)` on /com/nokia/time. Without a
-// listener a scheduled wakeup is never consumed, so the caller has no way to know
-// that the grace period elapsed while the device was asleep.
-inline void listenForCookies(QObject *receiver, const char *slot) {
+// timed emits `next_bootup_event(int, int)` on /com/nokia/time both when an RTC wakeup
+// is scheduled and when the scheduled wakeup fires, waking the process from deep sleep.
+inline void listenForWakeups(QObject *receiver, const char *slot) {
     registerTypes();
     QDBusConnection::systemBus().connect(
         QStringLiteral("com.nokia.time"),
         QStringLiteral("/com/nokia/time"),
         QStringLiteral("com.nokia.time"),
-        QStringLiteral("cookie"),
+        QStringLiteral("next_bootup_event"),
         receiver,
         slot
     );

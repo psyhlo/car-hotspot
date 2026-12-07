@@ -18,6 +18,8 @@ public:
     int batteryChargePercentage() const { return m_batteryPercentage; }
     bool isBatteryCharging() const { return m_isCharging; }
     bool isRoaming() const { return m_isRoaming; }
+    bool isVoiceCallActive() const;
+    bool isUsbPcConnected() const;
 
 public slots:
     void refreshStatus();

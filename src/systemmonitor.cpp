@@ -5,6 +5,7 @@
 #include <QtDBus/QDBusVariant>
 #include <QFile>
 #include <QDir>
+#include <QNetworkInterface>
 #include <QTextStream>
 #include <QDebug>
 
@@ -251,6 +252,63 @@ void SystemMonitor::onMceDisplayStatusChanged(const QString &state)
     if (state == QLatin1String("on")) {
         emit displayWokeUp();
     }
+}
+
+bool SystemMonitor::isVoiceCallActive() const
+{
+    QDBusMessage modemsMsg = QDBusMessage::createMethodCall(
+        QStringLiteral("org.ofono"),
+        QStringLiteral("/"),
+        QStringLiteral("org.ofono.Manager"),
+        QStringLiteral("GetModems")
+    );
+    QDBusReply<QVariantList> modemsReply = QDBusConnection::systemBus().call(modemsMsg, QDBus::Block, 2000);
+    if (!modemsReply.isValid()) {
+        return false;
+    }
+
+    for (const QVariant &item : modemsReply.value()) {
+        const QDBusArgument &arg = item.value<QDBusArgument>();
+        if (arg.currentType() != QDBusArgument::StructureType) {
+            continue;
+        }
+        arg.beginStructure();
+        QDBusObjectPath modemPath;
+        QVariantMap props;
+        arg >> modemPath >> props;
+        arg.endStructure();
+
+        QDBusMessage callsMsg = QDBusMessage::createMethodCall(
+            QStringLiteral("org.ofono"),
+            modemPath.path(),
+            QStringLiteral("org.ofono.VoiceCallManager"),
+            QStringLiteral("GetCalls")
+        );
+        QDBusReply<QVariantList> callsReply = QDBusConnection::systemBus().call(callsMsg, QDBus::Block, 2000);
+        if (callsReply.isValid() && !callsReply.value().isEmpty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool SystemMonitor::isUsbPcConnected() const
+{
+    const QNetworkInterface usb0 = QNetworkInterface::interfaceFromName(QStringLiteral("usb0"));
+    if (usb0.isValid()
+            && (usb0.flags() & QNetworkInterface::IsUp)
+            && (usb0.flags() & QNetworkInterface::IsRunning)) {
+        return true;
+    }
+
+    QFile carrierFile(QStringLiteral("/sys/class/net/usb0/carrier"));
+    if (carrierFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        const QByteArray val = carrierFile.readAll().trimmed();
+        if (val == "1") {
+            return true;
+        }
+    }
+    return false;
 }
 
 

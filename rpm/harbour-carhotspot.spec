@@ -1,6 +1,6 @@
 Name:       harbour-carhotspot
 Summary:    Car Hotspot for Sailfish OS
-Version:    0.5.2
+Version:    0.6.0
 Release:    1
 License:    GPLv3
 URL:        https://github.com/psyhlo/car-hotspot
@@ -170,6 +170,12 @@ exit 0
 %endif
 
 %changelog
+* Mon Nov 30 2026 Milen <milen@github.com> - 0.6.0-1
+- Add live Connected Hotspot Clients list (ConnMan GetTetheringClientsDetails + TetheringClientsChanged), MAC blocklist with optional auto-stop, Hotspot restart, and password rotation in Manual Control & Diagnostics
+- Fix timed RTC deep-sleep wakeup using next_bootup_event + wall-clock deadline check so the 2-min grace timer fires on time
+- Speed up Hotspot startup: skip redundant Connectiond cellular connect when already connected and make startTethering/stopTethering async
+- Prevent charger-connected from re-arming car scans while Hotspot is active, and pause blind overnight scans (00:00-06:00)
+
 * Fri Nov 27 2026 Milen <milen@github.com> - 0.5.2-1
 - Fix timed RTC wakeup APPLICATION attribute (no hyphen) so 2-min grace timer fires on time in deep sleep
 - Fix systemd user service autostart toggle using EnableUnitFiles/DisableUnitFiles + Reload
