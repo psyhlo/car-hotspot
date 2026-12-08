@@ -68,6 +68,7 @@ This file records hard-won platform facts verified directly on hardware so futur
 - **No `QDateTime::currentSecsSinceEpoch()`** -> use `QDateTime::currentMSecsSinceEpoch() / 1000`.
 - **No `QRandomGenerator`** -> use `QUuid::createUuid().toRfc4122()` bytes.
 - **`QFileInfo::lastModified()` has 1-second resolution** -> always track both `lastModified()` and `size()`, and watch both the parent directory and `carhotspot.ini` in `QFileSystemWatcher`.
+- **Never call `.toMap()` or `.toStringList()` directly on `QDBusMessage::arguments()` entries** for `a{sv}` / `as` (e.g., `org.freedesktop.DBus.Properties.PropertiesChanged`) -> in Qt 5.6 they are wrapped in `QDBusArgument`, so `.toMap()` silently returns an empty map! Always deserialize via `QDBusArgument` + `QDBusVariant`.
 - **Never use blocking `QDBusInterface` constructors** in hot paths -> use `QDBusMessage::createMethodCall` + `asyncCall` or bounded `call(..., timeoutMs)`.
 
 ---

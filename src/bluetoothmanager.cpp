@@ -614,6 +614,61 @@ void BluetoothManager::stopDiscovery()
     qDebug() << "BluetoothManager: Stopped Discovery";
 }
 
+static QVariantMap extractDbusVariantMap(const QVariant &value)
+{
+    if (value.canConvert<QDBusVariant>()) {
+        return extractDbusVariantMap(value.value<QDBusVariant>().variant());
+    }
+    if (value.type() == QVariant::Map) {
+        return value.toMap();
+    }
+    if (value.canConvert<QDBusArgument>()) {
+        const QDBusArgument arg = value.value<QDBusArgument>();
+        if (arg.currentType() == QDBusArgument::MapType) {
+            QVariantMap map;
+            arg.beginMap();
+            while (!arg.atEnd()) {
+                arg.beginMapEntry();
+                QString key;
+                QDBusVariant val;
+                arg >> key >> val;
+                map.insert(key, val.variant());
+                arg.endMapEntry();
+            }
+            arg.endMap();
+            return map;
+        }
+    }
+    return QVariantMap();
+}
+
+static QStringList extractDbusStringList(const QVariant &value)
+{
+    if (value.canConvert<QDBusVariant>()) {
+        return extractDbusStringList(value.value<QDBusVariant>().variant());
+    }
+    if (value.type() == QVariant::StringList) {
+        return value.toStringList();
+    }
+    if (value.canConvert<QDBusArgument>()) {
+        const QDBusArgument arg = value.value<QDBusArgument>();
+        if (arg.currentType() == QDBusArgument::ArrayType) {
+            QStringList list;
+            arg >> list;
+            return list;
+        }
+    }
+    if (value.canConvert<QVariantList>()) {
+        QStringList list;
+        const QVariantList raw = value.toList();
+        for (const QVariant &item : raw) {
+            list << item.toString();
+        }
+        return list;
+    }
+    return QStringList();
+}
+
 void BluetoothManager::onDevicePropertiesChanged(const QDBusMessage &message)
 {
     const QList<QVariant> args = message.arguments();
@@ -621,9 +676,9 @@ void BluetoothManager::onDevicePropertiesChanged(const QDBusMessage &message)
         return;
     }
     const QString interface = args.at(0).toString();
-    const QVariantMap changedProperties = args.at(1).toMap();
+    const QVariantMap changedProperties = extractDbusVariantMap(args.at(1));
     const QStringList invalidatedProperties =
-        args.size() > 2 ? args.at(2).toStringList() : QStringList();
+        args.size() > 2 ? extractDbusStringList(args.at(2)) : QStringList();
 
     if (interface == QLatin1String("org.bluez.Adapter1")) {
         if (changedProperties.contains("Powered")) {
@@ -684,6 +739,11 @@ void BluetoothManager::onDevicePropertiesChanged(const QDBusMessage &message)
         return;
     }
 
+    if (changedProperties.contains("Connected")) {
+        qDebug() << "BluetoothManager: Device1 PropertiesChanged" << message.path()
+                 << "Connected=" << changedProperties.value("Connected").toBool();
+    }
+
     if (applyDeviceProperties(message.path(), changedProperties)) {
         updateTargetStatus();
         emit devicesChanged();
@@ -720,12 +780,7 @@ bool BluetoothManager::applyDeviceProperties(const QString &path, const QVariant
             map["icon"] = changed.value("Icon").toString();
         }
         if (changed.contains("AllowedModes")) {
-            QStringList modes;
-            const QList<QVariant> raw = changed.value("AllowedModes").toList();
-            for (const QVariant &mode : raw) {
-                modes << mode.toString();
-            }
-            map["allowedModes"] = modes;
+            map["allowedModes"] = extractDbusStringList(changed.value("AllowedModes"));
         }
         // The UI shows Alias when there is one, otherwise the address - mirror that here so a
         // renamed device keeps the same label without another round trip.

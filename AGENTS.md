@@ -1,6 +1,6 @@
 # Car Hotspot (`harbour-carhotspot`) — Project Handbook
 
-Car Hotspot is a Sailfish OS application (current version `0.6.1`, GPLv3) that automatically turns the phone's Wi-Fi hotspot on when a designated car Bluetooth device connects, and turns it off after a configurable grace period when the car disconnects.
+Car Hotspot is a Sailfish OS application (current version `0.6.2`, GPLv3) that automatically turns the phone's Wi-Fi hotspot on when a designated car Bluetooth device connects, and turns it off after a configurable grace period when the car disconnects.
 
 ---
 
@@ -35,7 +35,7 @@ Car Hotspot is a Sailfish OS application (current version `0.6.1`, GPLv3) that a
 & "C:\Program Files\Git\bin\bash.exe" build-hotspot.sh build-openrepos
 
 # 3. Validate a Harbour RPM manually (use forward slashes in path + -c no-fix-version)
-& "E:\SailfishOS\bin\sfdk.exe" -c no-fix-version -c target=SailfishOS-5.1.0.11-aarch64 -c device= check RPMS/harbour-carhotspot-0.6.1-1.aarch64.rpm
+& "E:\SailfishOS\bin\sfdk.exe" -c no-fix-version -c target=SailfishOS-5.1.0.11-aarch64 -c device= check RPMS/harbour-carhotspot-0.6.2-1.aarch64.rpm
 ```
 
 ### Sailfish SDK Build Engine Recovery

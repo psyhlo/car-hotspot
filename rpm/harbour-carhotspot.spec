@@ -1,6 +1,6 @@
 Name:       harbour-carhotspot
 Summary:    Car Hotspot for Sailfish OS
-Version:    0.6.1
+Version:    0.6.2
 Release:    1
 License:    GPLv3
 URL:        https://github.com/psyhlo/car-hotspot
@@ -181,6 +181,9 @@ exit 0
 %endif
 
 %changelog
+* Tue Dec 08 2026 Milen <milen@github.com> - 0.6.2-1
+- Fix BlueZ PropertiesChanged QDBusArgument deserialization in Qt 5.6 so Bluetooth Device1.Connected and Adapter1.Powered signals trigger automation immediately instead of waiting for the 60s heartbeat
+
 * Mon Dec 07 2026 Milen <milen@github.com> - 0.6.1-1
 - Add OpenRepos-only opt-in Fixed Hotspot MAC address toggle (udev rule + /usr/libexec/harbour-carhotspot-ap0-mac) to keep a constant ap0 BSSID across restarts
 
