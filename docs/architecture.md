@@ -58,7 +58,7 @@ Inside Sailjail (`Base.permission`), apps on `org.sailfishos.coveraction.*` can 
    - Calls `com.jolla.Connectiond.startTethering("wifi")` asynchronously with `net.connman.Technology.SetProperty("Tethering", true)` fallback.
    - Watchdog retries up to 4 times (`3000ms` initial, `2000ms` interval).
 4. **Car Disconnect & Grace Period:**
-   - 3s disconnect debounce (`m_disconnectDebounceTimer`).
+   - 7s disconnect debounce (`m_disconnectDebounceTimer`).
    - Starts `m_delayedStopTimer` (`stopDelayMinutes * 60000 ms`) AND schedules a `timed` RTC wakeup (`m_graceDeadlineMs`) so deep sleep does not freeze the timer.
 5. **Hotspot Disable & Wi-Fi Restoration:**
    - Calls `Connectiond.stopTethering("wifi", m_wifiWasPowered)` asynchronously with ConnMan fallback.

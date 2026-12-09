@@ -133,7 +133,7 @@ AppController::AppController(bool isDaemon, QObject *parent)
             m_ipc->setStatus(m_hotspot.statusMessage());
     });
     connect(&m_hotspot, &HotspotManager::hotspotStartFailed, this, [this](const QString &reason) {
-        appendLog(QString("[%1] WARNING: %2").arg(QDateTime::currentDateTime().toString("hh:mm:ss"), reason));
+        appendLog(QString("[%1] WARNING: %2").arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"), reason));
         sendNotification(tr("Hotspot problem"), reason);
     });
     connect(&m_hotspot, &HotspotManager::tetheringClientsChanged,
@@ -209,15 +209,15 @@ AppController::AppController(bool isDaemon, QObject *parent)
     }
 
     if (m_isDaemon) {
-        appendLog(QString("[%1] Background daemon started").arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
+        appendLog(QString("[%1] Background daemon started").arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss")));
     } else {
         reloadSharedLog();
         // Log text is developer-facing (the diagnostics page shows it as written), so it
         // states the truth of the flavour instead of claiming a service that does not exist.
         appendLog(isServiceBuild()
-                  ? QString("[%1] UI connected to service").arg(QDateTime::currentDateTime().toString("hh:mm:ss"))
+                  ? QString("[%1] UI connected to service").arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"))
                   : QString("[%1] UI started, monitoring in this process (no background service in this build)")
-                        .arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
+                        .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss")));
     }
 
     // Register the D-Bus surface. An application may own its own
@@ -428,7 +428,7 @@ void AppController::resetAutoConnectBudget(bool withLog, const QString &reason)
     // UI save does not duplicate the line the service would write.
     if (withLog && (m_isDaemon || !m_isDaemonActive) && !reason.isEmpty()) {
         appendLog(QString("[%1] Car connect re-armed (%2)")
-                  .arg(QDateTime::currentDateTime().toString("hh:mm:ss"), reason));
+                  .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"), reason));
     }
 
     updatePollInterval();
@@ -456,7 +456,7 @@ void AppController::maybeRearmAutoConnect(const QString &reason)
 
     if (m_isDaemon || !m_isDaemonActive) {
         appendLog(QString("[%1] Car paging re-armed (%2)")
-                  .arg(QDateTime::currentDateTime().toString("hh:mm:ss"),
+                  .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"),
                        reason.isEmpty() ? tr("user wake") : reason));
     }
 }
@@ -506,7 +506,7 @@ void AppController::attemptCarConnect()
         if (logging && now - m_lastNoTargetLoggedMs >= 120000) {
             m_lastNoTargetLoggedMs = now;
             appendLog(QString("[%1] %2 is not reported by BlueZ - nothing to page, monitoring passively")
-                      .arg(QDateTime::currentDateTime().toString("hh:mm:ss"), carLabel));
+                      .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"), carLabel));
         }
         return;
     }
@@ -543,7 +543,7 @@ void AppController::attemptCarConnect()
 
     if (logging) {
         appendLog(QString("[%1] Active scan pulse for %2 (attempt %3/%4, pulse ~6s)")
-                  .arg(QDateTime::currentDateTime().toString("hh:mm:ss"), carLabel)
+                  .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"), carLabel)
                   .arg(m_autoConnectCycleTotal - m_autoConnectAttemptsLeft + 1)
                   .arg(m_autoConnectCycleTotal));
     }
@@ -582,7 +582,7 @@ void AppController::attemptCarConnect()
             m_autoConnectBudgetLogged = true;
             appendLog(QString("[%1] Car scan pulse stopped after %2 %3 - waiting for BlueZ"
                               " to report the car, next automatic attempt in %4 min")
-                      .arg(QDateTime::currentDateTime().toString("hh:mm:ss"))
+                      .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"))
                       .arg(m_autoConnectCycleTotal)
                       .arg(m_autoConnectCycleTotal == 1 ? QStringLiteral("attempt") : QStringLiteral("attempts"))
                       .arg(m_autoConnectRearmMs / 60000));
@@ -768,7 +768,7 @@ void AppController::setAutoEnableBluetooth(bool enabled)
         m_autoEnableBluetooth = enabled;
         saveSettings();
         emit autoEnableBluetoothChanged(m_autoEnableBluetooth);
-        appendLog(QString("[%1] Auto-enable Bluetooth: %2").arg(QDateTime::currentDateTime().toString("hh:mm:ss"), enabled ? "YES" : "NO"));
+        appendLog(QString("[%1] Auto-enable Bluetooth: %2").arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"), enabled ? "YES" : "NO"));
         if (enabled) {
             m_bluetooth.ensureBluetoothPowered();
         }
@@ -782,7 +782,7 @@ void AppController::setActiveCarScan(bool enabled)
         saveSettings();
         emit activeCarScanChanged(m_activeCarScan);
         appendLog(QString("[%1] Active Bluetooth scanning: %2")
-                      .arg(QDateTime::currentDateTime().toString("hh:mm:ss"),
+                      .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"),
                            enabled ? QStringLiteral("YES") : QStringLiteral("NO (passive D-Bus mode)")));
         if (enabled) {
             resetAutoConnectBudget(false);
@@ -815,7 +815,7 @@ void AppController::setAutoToggle(bool enabled)
         m_autoToggle = enabled;
         saveSettings();
         emit autoToggleChanged(m_autoToggle);
-        appendLog(QString("[%1] Auto-toggle: %2").arg(QDateTime::currentDateTime().toString("hh:mm:ss"), enabled ? "ENABLED" : "DISABLED"));
+        appendLog(QString("[%1] Auto-toggle: %2").arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"), enabled ? "ENABLED" : "DISABLED"));
     }
 }
 
@@ -831,14 +831,14 @@ void AppController::setAutostartService(bool enabled)
         if (controlUserService(enabled)) {
             requestServiceHandoff(4000);
             appendLog(QString("[%1] Background user service %2")
-                      .arg(QDateTime::currentDateTime().toString("hh:mm:ss"),
+                      .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"),
                            enabled ? QStringLiteral("started") : QStringLiteral("stopped")));
             sendNotification(tr("Car Hotspot"),
                              enabled ? tr("Background service is ACTIVE and monitoring Bluetooth")
                                      : tr("Background service STOPPED"));
         } else {
             appendLog(QString("[%1] Background user service could not be %2")
-                      .arg(QDateTime::currentDateTime().toString("hh:mm:ss"),
+                      .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"),
                            enabled ? QStringLiteral("started") : QStringLiteral("stopped")));
             sendNotification(tr("Car Hotspot"),
                              tr("User service failed to start. Install it manually with: "
@@ -849,7 +849,7 @@ void AppController::setAutostartService(bool enabled)
         // OpenRepos build instead of silently doing nothing. The wording is identical to
         // the in-app notice, so it needs exactly one translation.
         appendLog(QString("[%1] Background monitoring preference: %2")
-                  .arg(QDateTime::currentDateTime().toString("hh:mm:ss"),
+                  .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"),
                        enabled ? QStringLiteral("on") : QStringLiteral("off")));
         if (enabled) {
             sendNotification(tr("Background automation needs the OpenRepos version"),
@@ -866,7 +866,7 @@ void AppController::setShowNotifications(bool enabled)
         m_showNotifications = enabled;
         saveSettings();
         emit showNotificationsChanged(m_showNotifications);
-        appendLog(QString("[%1] Notifications: %2").arg(QDateTime::currentDateTime().toString("hh:mm:ss"), enabled ? "ENABLED" : "DISABLED"));
+        appendLog(QString("[%1] Notifications: %2").arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"), enabled ? "ENABLED" : "DISABLED"));
     }
 }
 
@@ -876,7 +876,7 @@ void AppController::setBlockInRoaming(bool enabled)
         m_blockInRoaming = enabled;
         saveSettings();
         emit blockInRoamingChanged(m_blockInRoaming);
-        appendLog(QString("[%1] Block in Roaming: %2").arg(QDateTime::currentDateTime().toString("hh:mm:ss"), enabled ? "YES" : "NO"));
+        appendLog(QString("[%1] Block in Roaming: %2").arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"), enabled ? "YES" : "NO"));
     }
 }
 
@@ -886,7 +886,7 @@ void AppController::setMinBatteryLevel(int level)
         m_minBatteryLevel = level;
         saveSettings();
         emit minBatteryLevelChanged(m_minBatteryLevel);
-        appendLog(QString("[%1] Battery threshold: %2%").arg(QDateTime::currentDateTime().toString("hh:mm:ss")).arg(level));
+        appendLog(QString("[%1] Battery threshold: %2%").arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss")).arg(level));
     }
 }
 
@@ -896,7 +896,7 @@ void AppController::setStopDelayMinutes(int minutes)
         m_stopDelayMinutes = minutes;
         saveSettings();
         emit stopDelayMinutesChanged(m_stopDelayMinutes);
-        appendLog(QString("[%1] Turn-off delay: %2 min").arg(QDateTime::currentDateTime().toString("hh:mm:ss")).arg(minutes));
+        appendLog(QString("[%1] Turn-off delay: %2 min").arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss")).arg(minutes));
     }
 }
 
@@ -906,7 +906,7 @@ void AppController::setEnableCellularAuto(bool enabled)
         m_enableCellularAuto = enabled;
         saveSettings();
         emit enableCellularAutoChanged(m_enableCellularAuto);
-        appendLog(QString("[%1] Auto-enable cellular data: %2").arg(QDateTime::currentDateTime().toString("hh:mm:ss"), enabled ? "YES" : "NO"));
+        appendLog(QString("[%1] Auto-enable cellular data: %2").arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"), enabled ? "YES" : "NO"));
     }
 }
 
@@ -916,7 +916,7 @@ void AppController::setVibrateOnConnect(bool enabled)
         m_vibrateOnConnect = enabled;
         saveSettings();
         emit vibrateOnConnectChanged(m_vibrateOnConnect);
-        appendLog(QString("[%1] Haptic vibration: %2").arg(QDateTime::currentDateTime().toString("hh:mm:ss"), enabled ? "YES" : "NO"));
+        appendLog(QString("[%1] Haptic vibration: %2").arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"), enabled ? "YES" : "NO"));
     }
 }
 
@@ -1202,7 +1202,7 @@ void AppController::setAllowMultipleDevices(bool enabled)
                 m_targetNames = keptNames;
 
                 appendLog(QString("[%1] Switched to single device mode. Retained primary device: %2 (%3)")
-                          .arg(QDateTime::currentDateTime().toString("hh:mm:ss"), primaryName, primaryAddress));
+                          .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"), primaryName, primaryAddress));
             } else if (m_targetAddresses.size() == 1) {
                 m_targetAddress = m_targetAddresses.first();
                 m_targetName = m_targetNames.value(m_targetAddress.toUpper(), m_targetAddress);
@@ -1218,7 +1218,7 @@ void AppController::setAllowMultipleDevices(bool enabled)
                 m_targetAddressesSet.insert(clean);
                 m_targetNames[clean] = m_targetName;
             }
-            appendLog(QString("[%1] Switched to multiple devices mode.").arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
+            appendLog(QString("[%1] Switched to multiple devices mode.").arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss")));
         }
 
         m_bluetooth.setTargetDevices(m_targetAddresses);
@@ -1262,7 +1262,7 @@ void AppController::addDevice(const QString &address, const QString &name)
         emit targetAddressChanged(m_targetAddress);
         emit targetNameChanged(m_targetName);
         emit selectedDevicesCountChanged();
-        appendLog(QString("[%1] Added car device: %2 (%3)").arg(QDateTime::currentDateTime().toString("hh:mm:ss"), cleanName, cleanAddr));
+        appendLog(QString("[%1] Added car device: %2 (%3)").arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"), cleanName, cleanAddr));
     }
 }
 
@@ -1297,7 +1297,7 @@ void AppController::removeDevice(const QString &address)
         emit targetAddressChanged(m_targetAddress);
         emit targetNameChanged(m_targetName);
         emit selectedDevicesCountChanged();
-        appendLog(QString("[%1] Removed car device: %2 (%3)").arg(QDateTime::currentDateTime().toString("hh:mm:ss"), devName, cleanAddr));
+        appendLog(QString("[%1] Removed car device: %2 (%3)").arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"), devName, cleanAddr));
     }
 }
 
@@ -1324,7 +1324,7 @@ void AppController::clearDevices()
     emit targetAddressChanged(m_targetAddress);
     emit targetNameChanged(m_targetName);
     emit selectedDevicesCountChanged();
-    appendLog(QString("[%1] Cleared all car devices.").arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
+    appendLog(QString("[%1] Cleared all car devices.").arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss")));
 }
 
 QString AppController::getDeviceName(const QString &address) const
@@ -1409,7 +1409,7 @@ bool AppController::applyHotspotToggleLocally(bool active)
     if (active) {
         QString failReason;
         if (!checkSafetyConditions(failReason)) {
-            appendLog(QString("[%1] Warning: %2").arg(QDateTime::currentDateTime().toString("hh:mm:ss"), failReason));
+            appendLog(QString("[%1] Warning: %2").arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"), failReason));
             sendNotification(tr("Hotspot blocked"), failReason);
             saveSettings();
             return false;
@@ -1418,7 +1418,7 @@ bool AppController::applyHotspotToggleLocally(bool active)
         triggerFeedback();
     }
 
-    appendLog(QString("[%1] Manual toggle Hotspot: %2").arg(QDateTime::currentDateTime().toString("hh:mm:ss"), active ? "ON" : "OFF"));
+    appendLog(QString("[%1] Manual toggle Hotspot: %2").arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"), active ? "ON" : "OFF"));
     m_hotspot.setHotspotActive(active);
     saveSettings();
     sendNotification(
@@ -1435,7 +1435,7 @@ void AppController::setAutoStopOnBlockedClient(bool enabled)
         saveSettings();
         emit autoStopOnBlockedClientChanged(m_autoStopOnBlockedClient);
         appendLog(QString("[%1] Auto-stop on blocked Hotspot client: %2")
-                      .arg(QDateTime::currentDateTime().toString("hh:mm:ss"),
+                      .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"),
                            enabled ? "YES" : "NO"));
         if (enabled) {
             onTetheringClientsChanged();
@@ -1450,7 +1450,7 @@ void AppController::setFixedHotspotMac(bool enabled)
         saveSettings();
         emit fixedHotspotMacChanged(m_fixedHotspotMac);
         appendLog(QString("[%1] Fixed Hotspot MAC address: %2")
-                      .arg(QDateTime::currentDateTime().toString("hh:mm:ss"),
+                      .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"),
                            enabled ? QStringLiteral("YES") : QStringLiteral("NO")));
     }
 }
@@ -1471,7 +1471,7 @@ void AppController::blockHotspotMac(const QString &mac)
     saveSettings();
     emit blockedHotspotMacsChanged();
     appendLog(QString("[%1] Blocked Hotspot MAC: %2")
-                  .arg(QDateTime::currentDateTime().toString("hh:mm:ss"), clean));
+                  .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"), clean));
     onTetheringClientsChanged();
 }
 
@@ -1487,7 +1487,7 @@ void AppController::unblockHotspotMac(const QString &mac)
     saveSettings();
     emit blockedHotspotMacsChanged();
     appendLog(QString("[%1] Unblocked Hotspot MAC: %2")
-                  .arg(QDateTime::currentDateTime().toString("hh:mm:ss"), clean));
+                  .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"), clean));
 }
 
 void AppController::clearBlockedHotspotMacs()
@@ -1501,7 +1501,7 @@ void AppController::clearBlockedHotspotMacs()
     saveSettings();
     emit blockedHotspotMacsChanged();
     appendLog(QString("[%1] Cleared blocked Hotspot MAC list")
-                  .arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
+                  .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss")));
 }
 
 void AppController::onTetheringClientsChanged()
@@ -1527,7 +1527,7 @@ void AppController::onTetheringClientsChanged()
         if (!m_notifiedBlockedMacs.contains(mac)) {
             m_notifiedBlockedMacs.insert(mac);
             appendLog(QString("[%1] WARNING: Blocked Hotspot client connected: %2")
-                          .arg(QDateTime::currentDateTime().toString("hh:mm:ss"), label));
+                          .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"), label));
             sendNotification(tr("Blocked Hotspot client"),
                              tr("%1 connected to your Hotspot.").arg(label));
         }
@@ -1547,7 +1547,7 @@ void AppController::onTetheringClientsChanged()
 
     if (shouldAutoStop) {
         appendLog(QString("[%1] Auto-stopping Hotspot due to blocked client")
-                      .arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
+                      .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss")));
         toggleHotspotManual(false);
     }
 }
@@ -1555,7 +1555,7 @@ void AppController::onTetheringClientsChanged()
 void AppController::restartHotspotManual()
 {
     appendLog(QString("[%1] Manual Hotspot restart requested")
-                  .arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
+                  .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss")));
     if (!m_hotspot.isHotspotActive()) {
         toggleHotspotManual(true);
         return;
@@ -1570,7 +1570,7 @@ void AppController::rotateHotspotPassphrase()
 {
     const QString nextPass = m_hotspot.rotateTetheringPassphrase();
     appendLog(QString("[%1] Hotspot password rotated (%2 chars)")
-                  .arg(QDateTime::currentDateTime().toString("hh:mm:ss"))
+                  .arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss"))
                   .arg(nextPass.length()));
     sendNotification(tr("Hotspot password updated"),
                      tr("New password: %1").arg(nextPass));
@@ -1742,7 +1742,7 @@ void AppController::onTargetConnectionChanged(bool connected)
         return;
     }
 
-    QString timestamp = QDateTime::currentDateTime().toString("hh:mm:ss");
+    QString timestamp = QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss");
     QString activeName = connectedTargetName();
     if (connected) {
         // A real connect event proves the car is in range: reset backoff so future cycles
@@ -1822,7 +1822,7 @@ void AppController::onTargetConnectionChanged(bool connected)
 
 void AppController::restartBluetooth()
 {
-    appendLog(QString("[%1] Deep Bluetooth subsystem restart triggered...").arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
+    appendLog(QString("[%1] Deep Bluetooth subsystem restart triggered...").arg(QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss")));
     m_bluetooth.restartBluetoothSubsystem();
 }
 
@@ -1832,7 +1832,7 @@ void AppController::onDisconnectDebounceTimeout()
         return;
     }
 
-    QString timestamp = QDateTime::currentDateTime().toString("hh:mm:ss");
+    QString timestamp = QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss");
     QString carLabel = !m_lastConnectedCarLabel.isEmpty() ? m_lastConnectedCarLabel : (!m_targetName.isEmpty() ? m_targetName : "Car");
 
     // Safety guard: if car reconnected during debounce, abort stop sequence
@@ -1887,7 +1887,7 @@ void AppController::onDelayedStopTimeout()
     }
     m_graceDeadlineMs = 0;
 
-    QString timestamp = QDateTime::currentDateTime().toString("hh:mm:ss");
+    QString timestamp = QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss");
     QString carLabel = !m_lastConnectedCarLabel.isEmpty() ? m_lastConnectedCarLabel : (!m_targetName.isEmpty() ? m_targetName : "Car");
 
     // Safety guard: if car reconnected during grace period, abort stop sequence
@@ -1933,7 +1933,7 @@ void AppController::onBatteryChanged(int percentage, bool charging)
 
     // If Hotspot is running, not charging, and battery dropped below limit -> auto-stop to protect phone
     if (m_hotspot.isHotspotActive() && !charging && percentage > 0 && percentage <= m_minBatteryLevel) {
-        QString timestamp = QDateTime::currentDateTime().toString("hh:mm:ss");
+        QString timestamp = QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss");
         appendLog(QString("[%1] Battery critical (%2%)! Auto-stopping Hotspot.").arg(timestamp).arg(percentage));
         m_hotspot.setHotspotActive(false);
         sendNotification(tr("Hotspot turned OFF"), tr("Battery dropped to %1%. Hotspot stopped to prevent battery drain.").arg(percentage));
@@ -1948,7 +1948,7 @@ void AppController::onRoamingChanged(bool roaming)
 
     // If roaming detected while Hotspot is running and block option is on -> immediate shutdown
     if (roaming && m_blockInRoaming && m_hotspot.isHotspotActive()) {
-        QString timestamp = QDateTime::currentDateTime().toString("hh:mm:ss");
+        QString timestamp = QDateTime::currentDateTime().toString("dd-MM-yyyy HH:mm:ss");
         appendLog(QString("[%1] Roaming detected! Auto-stopping Hotspot to prevent high costs.").arg(timestamp));
         m_hotspot.setHotspotActive(false);
         sendNotification(tr("Hotspot turned OFF"), tr("Roaming detected! Wi-Fi Hotspot turned off to avoid extra carrier charges."));

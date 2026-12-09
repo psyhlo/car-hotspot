@@ -1,6 +1,6 @@
 Name:       harbour-carhotspot
 Summary:    Car Hotspot for Sailfish OS
-Version:    0.6.2
+Version:    0.6.3
 Release:    1
 License:    GPLv3
 URL:        https://github.com/psyhlo/car-hotspot
@@ -181,6 +181,10 @@ exit 0
 %endif
 
 %changelog
+* Wed Dec 09 2026 Milen <milen@github.com> - 0.6.3-1
+- Include full date (dd-MM-yyyy HH:mm:ss) in all activity log entries
+- Remove duplicate translation keys and complete 0.6.0-0.6.1 translations across all 32 additional languages
+
 * Tue Dec 08 2026 Milen <milen@github.com> - 0.6.2-1
 - Fix BlueZ PropertiesChanged QDBusArgument deserialization in Qt 5.6 so Bluetooth Device1.Connected and Adapter1.Powered signals trigger automation immediately instead of waiting for the 60s heartbeat
 
