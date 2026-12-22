@@ -133,6 +133,38 @@
             <source>New password: %1</source>
             <translation>New password: %1</translation>
         </message>
+        <message>
+            <source>Checking GitHub releases...</source>
+            <translation>Checking GitHub releases...</translation>
+        </message>
+        <message>
+            <source>Update check failed (HTTP %1)</source>
+            <translation>Update check failed (HTTP %1)</translation>
+        </message>
+        <message>
+            <source>Update check failed: %1</source>
+            <translation>Update check failed: %1</translation>
+        </message>
+        <message>
+            <source>Invalid response from GitHub</source>
+            <translation>Invalid response from GitHub</translation>
+        </message>
+        <message>
+            <source>Update available: v%1 (installed: v%2)</source>
+            <translation>Update available: v%1 (installed: v%2)</translation>
+        </message>
+        <message>
+            <source>Up to date (v%1)</source>
+            <translation>Up to date (v%1)</translation>
+        </message>
+        <message>
+            <source>No release information found</source>
+            <translation>No release information found</translation>
+        </message>
+        <message>
+            <source>%1 connected — enable Hotspot from the Top Menu</source>
+            <translation>%1 connected — enable Hotspot from the Top Menu</translation>
+        </message>
     </context>
     <context>
         <name>CoverPage</name>
@@ -489,6 +521,58 @@
             <source>Off by default (passive D-Bus mode). Enable only if your car does not connect to the phone automatically.</source>
             <translation>Off by default (passive D-Bus mode). Enable only if your car does not connect to the phone automatically.</translation>
         </message>
+        <message>
+            <source>Full automation requires the GitHub or OpenRepos build</source>
+            <translation>Full automation requires the GitHub or OpenRepos build</translation>
+        </message>
+        <message>
+            <source>Jolla Store's Sailjail sandbox blocks Wi-Fi Hotspot toggling and background services. Install the full version from GitHub Releases or OpenRepos for 24/7 background monitoring and automatic Hotspot control.</source>
+            <translation>Jolla Store's Sailjail sandbox blocks Wi-Fi Hotspot toggling and background services. Install the full version from GitHub Releases or OpenRepos for 24/7 background monitoring and automatic Hotspot control.</translation>
+        </message>
+        <message>
+            <source>Device target: %1</source>
+            <translation>Device target: %1</translation>
+        </message>
+        <message>
+            <source>Checking GitHub...</source>
+            <translation>Checking GitHub...</translation>
+        </message>
+        <message>
+            <source>Download full version (GitHub)</source>
+            <translation>Download full version (GitHub)</translation>
+        </message>
+        <message>
+            <source>Open GitHub Releases</source>
+            <translation>Open GitHub Releases</translation>
+        </message>
+        <message>
+            <source>Wi-Fi Hotspot blocked by Sailjail sandbox</source>
+            <translation>Wi-Fi Hotspot blocked by Sailjail sandbox</translation>
+        </message>
+        <message>
+            <source>Hotspot error</source>
+            <translation>Hotspot error</translation>
+        </message>
+        <message>
+            <source>Sailfish OS Sailjail sandbox (Jolla Store) blocks Wi-Fi Hotspot control. Use the Top Menu toggle, or install the full version from GitHub / OpenRepos.</source>
+            <translation>Sailfish OS Sailjail sandbox (Jolla Store) blocks Wi-Fi Hotspot control. Use the Top Menu toggle, or install the full version from GitHub / OpenRepos.</translation>
+        </message>
+        <message>
+            <source>Controls below that toggle Hotspot, Mobile Data, Bluetooth power, or background services are disabled in the Jolla Store build due to Sailjail restrictions.</source>
+            <translation>Controls below that toggle Hotspot, Mobile Data, Bluetooth power, or background services are disabled in the Jolla Store build due to Sailjail restrictions.</translation>
+        </message>
+        <message>
+            <source>Disabled in Jolla Store build due to Sailjail restrictions</source>
+            <translation>Disabled in Jolla Store build due to Sailjail restrictions</translation>
+        </message>
+        <message>
+            <source>Hotspot unavailable</source>
+            <translation>Hotspot unavailable</translation>
+        </message>
+        <message>
+            <source>OK</source>
+            <translation>OK</translation>
+        </message>
     </context>
     <context>
         <name>ToolsPage</name>
@@ -639,6 +723,74 @@
         <message>
             <source>Keep a constant Hotspot BSSID (derived from Wi-Fi hardware MAC) so car head units reconnect faster. Applies on next Hotspot start.</source>
             <translation>Keep a constant Hotspot BSSID (derived from Wi-Fi hardware MAC) so car head units reconnect faster. Applies on next Hotspot start.</translation>
+        </message>
+        <message>
+            <source>Full automation requires the GitHub or OpenRepos build</source>
+            <translation>Full automation requires the GitHub or OpenRepos build</translation>
+        </message>
+        <message>
+            <source>Jolla Store's Sailjail sandbox blocks Wi-Fi Hotspot toggling and background services. Install the full version from GitHub Releases or OpenRepos for 24/7 background monitoring and automatic Hotspot control.</source>
+            <translation>Jolla Store's Sailjail sandbox blocks Wi-Fi Hotspot toggling and background services. Install the full version from GitHub Releases or OpenRepos for 24/7 background monitoring and automatic Hotspot control.</translation>
+        </message>
+        <message>
+            <source>Device target: %1</source>
+            <translation>Device target: %1</translation>
+        </message>
+        <message>
+            <source>Checking GitHub...</source>
+            <translation>Checking GitHub...</translation>
+        </message>
+        <message>
+            <source>Download full version (GitHub)</source>
+            <translation>Download full version (GitHub)</translation>
+        </message>
+        <message>
+            <source>Open GitHub Releases</source>
+            <translation>Open GitHub Releases</translation>
+        </message>
+        <message>
+            <source>Updates (GitHub)</source>
+            <translation>Updates (GitHub)</translation>
+        </message>
+        <message>
+            <source>Installed version: v%1</source>
+            <translation>Installed version: v%1</translation>
+        </message>
+        <message>
+            <source>Check for Updates</source>
+            <translation>Check for Updates</translation>
+        </message>
+        <message>
+            <source>Download %1</source>
+            <translation>Download %1</translation>
+        </message>
+        <message>
+            <source>latest release</source>
+            <translation>latest release</translation>
+        </message>
+        <message>
+            <source>Wi-Fi Hotspot blocked by Sailjail sandbox</source>
+            <translation>Wi-Fi Hotspot blocked by Sailjail sandbox</translation>
+        </message>
+        <message>
+            <source>Hotspot error</source>
+            <translation>Hotspot error</translation>
+        </message>
+        <message>
+            <source>Sailfish OS Sailjail sandbox (Jolla Store) blocks Wi-Fi Hotspot control. Use the Top Menu toggle, or install the full version from GitHub / OpenRepos.</source>
+            <translation>Sailfish OS Sailjail sandbox (Jolla Store) blocks Wi-Fi Hotspot control. Use the Top Menu toggle, or install the full version from GitHub / OpenRepos.</translation>
+        </message>
+        <message>
+            <source>Disabled in Jolla Store build due to Sailjail restrictions</source>
+            <translation>Disabled in Jolla Store build due to Sailjail restrictions</translation>
+        </message>
+        <message>
+            <source>Hotspot unavailable</source>
+            <translation>Hotspot unavailable</translation>
+        </message>
+        <message>
+            <source>OK</source>
+            <translation>OK</translation>
         </message>
     </context>
 </TS>

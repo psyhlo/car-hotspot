@@ -12,6 +12,15 @@
 #include <QTimer>
 #include <QEvent>
 #include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QSysInfo>
+#include <QUrl>
 #include <QtDBus/QDBusMessage>
 #include <QtDBus/QDBusConnection>
 #include <QtDBus/QDBusConnectionInterface>
@@ -20,12 +29,45 @@
 #include <QtDBus/QDBusReply>
 #include <QDebug>
 
+#define CARHOTSPOT_STR2(X) #X
+#define CARHOTSPOT_STR(X) CARHOTSPOT_STR2(X)
+#ifndef APP_VERSION
+#define APP_VERSION 0.0.0
+#endif
+
+static QString currentAppVersion()
+{
+    return QStringLiteral(CARHOTSPOT_STR(APP_VERSION));
+}
+
+static int compareSemver(const QString &a, const QString &b)
+{
+    auto parseParts = [](const QString &ver) -> QList<int> {
+        QList<int> nums;
+        const QString clean = ver.section(QLatin1Char('-'), 0, 0).section(QLatin1Char('+'), 0, 0);
+        const QStringList parts = clean.split(QLatin1Char('.'), QString::SkipEmptyParts);
+        for (int i = 0; i < 3; ++i) {
+            nums.append(i < parts.size() ? parts.at(i).toInt() : 0);
+        }
+        return nums;
+    };
+    const QList<int> pa = parseParts(a);
+    const QList<int> pb = parseParts(b);
+    for (int i = 0; i < 3; ++i) {
+        if (pa.at(i) != pb.at(i)) {
+            return pa.at(i) > pb.at(i) ? 1 : -1;
+        }
+    }
+    return 0;
+}
+
 AppController::AppController(bool isDaemon, QObject *parent)
     : QObject(parent)
     , m_isDaemon(isDaemon)
     , m_settings(carhotspotSettingsFilePath(), QSettings::IniFormat)
 {
     TimedDbus::registerTypes();
+    detectDevicePackageTarget();
 
     // Migrate settings of the very old "hotspot in car" builds (same INI syntax).
     QSettings oldSettings(QDir::homePath() + "/.config/harbour-hotspotincar/harbour-hotspotincar.conf",
@@ -118,7 +160,8 @@ AppController::AppController(bool isDaemon, QObject *parent)
                 attemptCarConnect();
             }
         }
-        if (m_autoToggle && m_bluetooth.isTargetConnected() && !m_hotspot.isHotspotActive() && !m_manualOverrideOff) {
+        if (m_autoToggle && m_bluetooth.isTargetConnected() && !m_hotspot.isHotspotActive() && !m_manualOverrideOff
+                && !(!isServiceBuild() && m_hotspot.isSandboxBlocked())) {
             onTargetConnectionChanged(true);
         }
         updatePollInterval();
@@ -184,7 +227,8 @@ AppController::AppController(bool isDaemon, QObject *parent)
             m_bluetooth.refreshDevices();
             if (m_bluetooth.isBluetoothPowered() && !m_bluetooth.isTargetConnected()) {
                 attemptCarConnect();
-            } else if (m_autoToggle && m_bluetooth.isTargetConnected() && !m_hotspot.isHotspotActive() && !m_manualOverrideOff) {
+            } else if (m_autoToggle && m_bluetooth.isTargetConnected() && !m_hotspot.isHotspotActive() && !m_manualOverrideOff
+                       && !(!isServiceBuild() && m_hotspot.isSandboxBlocked())) {
                 onTargetConnectionChanged(true);
             }
         });
@@ -373,7 +417,8 @@ void AppController::pollTick()
             // stack also needs. A car that connects on its own is reported by BlueZ signals,
             // so a real drive is never delayed.
             attemptCarConnect();
-        } else if (m_bluetooth.isTargetConnected() && !m_hotspot.isHotspotActive() && !m_manualOverrideOff) {
+        } else if (m_bluetooth.isTargetConnected() && !m_hotspot.isHotspotActive() && !m_manualOverrideOff
+                   && !(!isServiceBuild() && m_hotspot.isSandboxBlocked())) {
             bool timersIdle = (!m_disconnectDebounceTimer || !m_disconnectDebounceTimer->isActive()) &&
                               (!m_delayedStopTimer || !m_delayedStopTimer->isActive()) &&
                               (m_wakeupCookie == 0);
@@ -973,6 +1018,184 @@ bool AppController::isServiceBuild() const
 QString AppController::openReposUrl() const
 {
     return QStringLiteral("https://openrepos.net/content/psyhlo/car-hotspot");
+}
+
+QString AppController::githubReleasesUrl() const
+{
+    return QStringLiteral("https://github.com/psyhlo/car-hotspot/releases/latest");
+}
+
+void AppController::detectDevicePackageTarget()
+{
+    const QString rawArch = QSysInfo::currentCpuArchitecture().trimmed().toLower();
+    if (rawArch == QLatin1String("arm64") || rawArch == QLatin1String("aarch64")) {
+        m_deviceArch = QStringLiteral("aarch64");
+    } else if (rawArch == QLatin1String("arm") || rawArch.startsWith(QLatin1String("armv7"))) {
+        m_deviceArch = QStringLiteral("armv7hl");
+    } else {
+        m_deviceArch = rawArch.isEmpty() ? QStringLiteral("aarch64") : rawArch;
+    }
+
+    QString sfosFull;
+    QFile osRelease(QStringLiteral("/etc/os-release"));
+    if (osRelease.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        while (!osRelease.atEnd()) {
+            const QString line = QString::fromUtf8(osRelease.readLine()).trimmed();
+            if (line.startsWith(QLatin1String("VERSION_ID="))) {
+                sfosFull = line.mid(11).trimmed();
+                if ((sfosFull.startsWith(QLatin1Char('"')) && sfosFull.endsWith(QLatin1Char('"')))
+                    || (sfosFull.startsWith(QLatin1Char('\'')) && sfosFull.endsWith(QLatin1Char('\'')))) {
+                    sfosFull = sfosFull.mid(1, sfosFull.length() - 2).trimmed();
+                }
+                break;
+            }
+        }
+    }
+    if (sfosFull.isEmpty()) {
+        sfosFull = QSysInfo::productVersion().trimmed();
+    }
+
+    const bool isSfos50 = sfosFull.startsWith(QLatin1String("5.0."));
+    m_deviceReleaseSuffix = isSfos50 ? QStringLiteral("-1sfos50or.") : QStringLiteral("-1or.");
+    const QString releaseTag = isSfos50 ? QStringLiteral("1sfos50or") : QStringLiteral("1or");
+
+    const QStringList verParts = sfosFull.split(QLatin1Char('.'), QString::SkipEmptyParts);
+    const QString sfosShort = (verParts.size() >= 2)
+        ? (verParts.at(0) + QLatin1Char('.') + verParts.at(1))
+        : sfosFull;
+
+    if (!sfosShort.isEmpty()) {
+        m_devicePackageTarget = QStringLiteral("%1 %2 SFOS %3 (%4)")
+            .arg(m_deviceArch, QString(QChar(0x00B7)), sfosShort, releaseTag);
+    } else {
+        m_devicePackageTarget = QStringLiteral("%1 (%2)").arg(m_deviceArch, releaseTag);
+    }
+}
+
+void AppController::checkForUpdates(bool openDownloadWhenReady)
+{
+    if (m_updateCheckBusy) {
+        if (openDownloadWhenReady) {
+            m_openDownloadAfterCheck = true;
+        }
+        return;
+    }
+
+    if (!m_networkManager) {
+        m_networkManager = new QNetworkAccessManager(this);
+    }
+
+    m_updateCheckBusy = true;
+    m_openDownloadAfterCheck = openDownloadWhenReady;
+    m_updateStatusText = tr("Checking GitHub releases...");
+    emit updateStateChanged();
+
+    QNetworkRequest req(QUrl(QStringLiteral("https://api.github.com/repos/psyhlo/car-hotspot/releases/latest")));
+    req.setRawHeader("User-Agent", QStringLiteral("CarHotspot/%1").arg(currentAppVersion()).toUtf8());
+    req.setRawHeader("Accept", "application/vnd.github+json");
+    req.setAttribute(QNetworkRequest::FollowRedirectsAttribute, true);
+
+    QNetworkReply *reply = m_networkManager->get(req);
+    QTimer::singleShot(15000, reply, [reply]() {
+        if (reply->isRunning()) {
+            reply->abort();
+        }
+    });
+
+    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+        m_updateCheckBusy = false;
+        const bool shouldOpen = m_openDownloadAfterCheck;
+        m_openDownloadAfterCheck = false;
+
+        if (reply->error() != QNetworkReply::NoError) {
+            const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            m_updateStatusText = (httpStatus > 0)
+                ? tr("Update check failed (HTTP %1)").arg(httpStatus)
+                : tr("Update check failed: %1").arg(reply->errorString());
+            reply->deleteLater();
+            emit updateStateChanged();
+            if (shouldOpen) {
+                emit directRpmReady(githubReleasesUrl(), QString());
+            }
+            return;
+        }
+
+        const QByteArray payload = reply->readAll();
+        reply->deleteLater();
+
+        QJsonParseError parseErr;
+        const QJsonDocument doc = QJsonDocument::fromJson(payload, &parseErr);
+        if (parseErr.error != QJsonParseError::NoError || !doc.isObject()) {
+            m_updateStatusText = tr("Invalid response from GitHub");
+            emit updateStateChanged();
+            if (shouldOpen) {
+                emit directRpmReady(githubReleasesUrl(), QString());
+            }
+            return;
+        }
+
+        const QJsonObject obj = doc.object();
+        QString tag = obj.value(QStringLiteral("tag_name")).toString().trimmed();
+        if (tag.startsWith(QLatin1Char('v')) || tag.startsWith(QLatin1Char('V'))) {
+            tag = tag.mid(1).trimmed();
+        }
+        QString htmlUrl = obj.value(QStringLiteral("html_url")).toString().trimmed();
+        if (htmlUrl.isEmpty()) {
+            htmlUrl = githubReleasesUrl();
+        }
+
+        const QString archSuffix = QStringLiteral(".%1.rpm").arg(m_deviceArch);
+        QString exactUrl;
+        QString exactName;
+        QString fallbackUrl;
+        QString fallbackName;
+
+        const QJsonArray assets = obj.value(QStringLiteral("assets")).toArray();
+        for (const QJsonValue &val : assets) {
+            if (!val.isObject()) {
+                continue;
+            }
+            const QJsonObject asset = val.toObject();
+            const QString name = asset.value(QStringLiteral("name")).toString().trimmed();
+            const QString url = asset.value(QStringLiteral("browser_download_url")).toString().trimmed();
+            if (name.isEmpty() || url.isEmpty() || !name.endsWith(archSuffix, Qt::CaseInsensitive)) {
+                continue;
+            }
+
+            if (name.contains(m_deviceReleaseSuffix, Qt::CaseInsensitive)) {
+                exactUrl = url;
+                exactName = name;
+                break;
+            }
+            if (fallbackUrl.isEmpty() && name.contains(QStringLiteral("or."), Qt::CaseInsensitive)) {
+                fallbackUrl = url;
+                fallbackName = name;
+            }
+        }
+
+        m_latestVersion = tag;
+        m_latestHtmlUrl = htmlUrl;
+        m_latestDirectRpmUrl = !exactUrl.isEmpty() ? exactUrl : fallbackUrl;
+        m_latestRpmFileName = !exactName.isEmpty() ? exactName : fallbackName;
+
+        const QString currentVer = currentAppVersion();
+        m_updateAvailable = !m_latestVersion.isEmpty()
+            && (compareSemver(m_latestVersion, currentVer) > 0);
+        if (m_updateAvailable) {
+            m_updateStatusText = tr("Update available: v%1 (installed: v%2)").arg(m_latestVersion, currentVer);
+        } else if (!m_latestVersion.isEmpty()) {
+            m_updateStatusText = tr("Up to date (v%1)").arg(currentVer);
+        } else {
+            m_updateStatusText = tr("No release information found");
+        }
+        emit updateStateChanged();
+
+        if (shouldOpen) {
+            const QString targetUrl = !m_latestDirectRpmUrl.isEmpty() ? m_latestDirectRpmUrl : m_latestHtmlUrl;
+            const QString targetName = !m_latestDirectRpmUrl.isEmpty() ? m_latestRpmFileName : QString();
+            emit directRpmReady(targetUrl, targetName);
+        }
+    });
 }
 
 bool AppController::handlesAutomation() const
@@ -1794,6 +2017,15 @@ void AppController::onTargetConnectionChanged(bool connected)
         appendLog(QString("[%1] %2 connected!").arg(timestamp, carLabel));
 
         if (m_autoToggle) {
+            if (!isServiceBuild() && m_hotspot.isSandboxBlocked()) {
+                appendLog(QString("[%1] %2 connected (Sailjail blocks auto Hotspot — use Top Menu toggle).")
+                              .arg(timestamp, carLabel));
+                triggerFeedback();
+                sendNotification(tr("Car Hotspot"),
+                                 tr("%1 connected — enable Hotspot from the Top Menu").arg(carLabel));
+                return;
+            }
+
             QString failReason;
             if (!checkSafetyConditions(failReason)) {
                 appendLog(QString("[%1] Safety Check Failed: %2").arg(timestamp, failReason));

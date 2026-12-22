@@ -5,6 +5,13 @@ Page {
     id: page
     allowedOrientations: Orientation.All
 
+    function showHotspotErrorDialog(reason) {
+        var msg = (reason && reason.length > 0)
+                ? reason
+                : qsTr("Sailfish OS Sailjail sandbox (Jolla Store) blocks Wi-Fi Hotspot control. Use the Top Menu toggle, or install the full version from GitHub / OpenRepos.")
+        pageStack.push(hotspotErrorDialogComponent, { message: msg })
+    }
+
     // Used only by the screenshot mode (CARHOTSPOT_SHOTDIR in main.cpp).
     function devPrepare(step) {
         if (step === 1) {
@@ -12,6 +19,93 @@ Page {
         }
         console.log("MainPage devPrepare", step, "contentHeight", pageFlickable.contentHeight,
                     "height", pageFlickable.height, "contentY", pageFlickable.contentY)
+    }
+
+    Connections {
+        target: appController
+        onDirectRpmReady: {
+            if ((page.status === PageStatus.Active || page.status === PageStatus.Activating) && url.length > 0) {
+                Qt.openUrlExternally(url)
+            }
+        }
+    }
+
+    Connections {
+        target: hotspotManager
+        onHotspotStartFailed: {
+            if (page.status === PageStatus.Active) {
+                page.showHotspotErrorDialog(reason)
+            }
+        }
+    }
+
+    Component {
+        id: hotspotErrorDialogComponent
+
+        Dialog {
+            id: hotspotErrorDialog
+            property string message: ""
+
+            SilicaFlickable {
+                anchors.fill: parent
+                contentHeight: dialogCol.height + Theme.paddingLarge
+
+                Column {
+                    id: dialogCol
+                    width: parent.width
+                    spacing: Theme.paddingMedium
+
+                    DialogHeader {
+                        title: qsTr("Hotspot unavailable")
+                        acceptText: qsTr("OK")
+                        cancelText: ""
+                    }
+
+                    Label {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: Theme.horizontalPageMargin
+                        anchors.rightMargin: Theme.horizontalPageMargin
+                        text: hotspotErrorDialog.message
+                        color: Theme.primaryColor
+                        font.pixelSize: Theme.fontSizeSmall
+                        wrapMode: Text.Wrap
+                    }
+
+                    Label {
+                        visible: appController.devicePackageTarget.length > 0
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: Theme.horizontalPageMargin
+                        anchors.rightMargin: Theme.horizontalPageMargin
+                        text: qsTr("Device target: %1").arg(appController.devicePackageTarget)
+                        color: Theme.secondaryHighlightColor
+                        font.pixelSize: Theme.fontSizeExtraSmall
+                        wrapMode: Text.Wrap
+                    }
+
+                    Button {
+                        visible: !appController.serviceBuild
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: qsTr("Download full version (GitHub)")
+                        onClicked: {
+                            appController.checkForUpdates(true)
+                            hotspotErrorDialog.accept()
+                        }
+                    }
+
+                    Button {
+                        visible: !appController.serviceBuild
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: qsTr("Open OpenRepos page")
+                        onClicked: {
+                            Qt.openUrlExternally(appController.openReposUrl)
+                            hotspotErrorDialog.accept()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     SilicaFlickable {
@@ -155,24 +249,8 @@ Page {
                 text: qsTr("Automation & Safety")
             }
 
-            TextSwitch {
-                text: qsTr("Auto-toggle Hotspot")
-                description: qsTr("Start Hotspot when car connects, stop when disconnected")
-                checked: appController.autoToggle
-                onCheckedChanged: appController.autoToggle = checked
-            }
-
-            TextSwitch {
-                text: qsTr("Run in background & Autostart")
-                description: qsTr("Keep monitoring car in background and start automatically on phone reboot")
-                checked: appController.autostartService
-                onCheckedChanged: appController.autostartService = checked
-            }
-
-            // Jolla Harbour does not allow an application to install a background
-            // service. In this build the automation runs inside the application process,
-            // so say what that means and point to the OpenRepos build, which ships the
-            // sandboxed user service and needs no manual action after a reboot.
+            // Jolla Harbour does not allow toggling Hotspot or installing a background
+            // service. Show this card prominently before the disabled switches.
             Column {
                 visible: !appController.serviceBuild
                 width: parent.width - 2 * Theme.horizontalPageMargin
@@ -195,7 +273,7 @@ Page {
 
                         Label {
                             width: parent.width
-                            text: qsTr("Background automation is available in the OpenRepos version")
+                            text: qsTr("Full automation requires the GitHub or OpenRepos build")
                             color: Theme.highlightColor
                             font.pixelSize: Theme.fontSizeSmall
                             wrapMode: Text.Wrap
@@ -203,10 +281,43 @@ Page {
 
                         Label {
                             width: parent.width
-                            text: qsTr("This version monitors the car while the app is running (also in background). The OpenRepos version adds a user service that starts on boot and works after the app is closed.")
+                            text: qsTr("Jolla Store's Sailjail sandbox blocks Wi-Fi Hotspot toggling and background services. Install the full version from GitHub Releases or OpenRepos for 24/7 background monitoring and automatic Hotspot control.")
                             color: Theme.secondaryColor
                             wrapMode: Text.Wrap
                             font.pixelSize: Theme.fontSizeTiny
+                        }
+
+                        Label {
+                            width: parent.width
+                            visible: appController.devicePackageTarget.length > 0
+                            text: qsTr("Device target: %1").arg(appController.devicePackageTarget)
+                            color: Theme.secondaryHighlightColor
+                            wrapMode: Text.Wrap
+                            font.pixelSize: Theme.fontSizeTiny
+                        }
+
+                        Label {
+                            width: parent.width
+                            visible: appController.updateStatusText.length > 0
+                            text: appController.updateStatusText
+                            color: Theme.highlightColor
+                            wrapMode: Text.Wrap
+                            font.pixelSize: Theme.fontSizeTiny
+                        }
+
+                        Button {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            enabled: !appController.updateCheckBusy
+                            text: appController.updateCheckBusy
+                                  ? qsTr("Checking GitHub...")
+                                  : qsTr("Download full version (GitHub)")
+                            onClicked: appController.checkForUpdates(true)
+                        }
+
+                        Button {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: qsTr("Open GitHub Releases")
+                            onClicked: Qt.openUrlExternally(appController.githubReleasesUrl)
                         }
 
                         Button {
@@ -218,7 +329,36 @@ Page {
                 }
             }
 
+            Label {
+                visible: !appController.serviceBuild
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: Theme.horizontalPageMargin
+                anchors.rightMargin: Theme.horizontalPageMargin
+                text: qsTr("Controls below that toggle Hotspot, Mobile Data, Bluetooth power, or background services are disabled in the Jolla Store build due to Sailjail restrictions.")
+                color: Theme.secondaryHighlightColor
+                wrapMode: Text.Wrap
+                font.pixelSize: Theme.fontSizeTiny
+            }
+
             TextSwitch {
+                enabled: appController.serviceBuild
+                text: qsTr("Auto-toggle Hotspot")
+                description: qsTr("Start Hotspot when car connects, stop when disconnected")
+                checked: appController.autoToggle
+                onCheckedChanged: appController.autoToggle = checked
+            }
+
+            TextSwitch {
+                enabled: appController.serviceBuild
+                text: qsTr("Run in background & Autostart")
+                description: qsTr("Keep monitoring car in background and start automatically on phone reboot")
+                checked: appController.autostartService
+                onCheckedChanged: appController.autostartService = checked
+            }
+
+            TextSwitch {
+                enabled: appController.serviceBuild
                 text: qsTr("Auto-enable Bluetooth")
                 description: qsTr("Turn on Bluetooth automatically if it is powered off")
                 checked: appController.autoEnableBluetooth
@@ -233,6 +373,7 @@ Page {
             }
 
             TextSwitch {
+                enabled: appController.serviceBuild
                 text: qsTr("Auto-enable Mobile Data")
                 description: qsTr("Ensure cellular data connection is active when starting Hotspot")
                 checked: appController.enableCellularAuto
@@ -254,6 +395,7 @@ Page {
             }
 
             TextSwitch {
+                enabled: appController.serviceBuild
                 text: qsTr("Block Hotspot in Roaming")
                 description: qsTr("Prevent starting Hotspot when abroad/roaming to avoid high cellular data charges")
                 checked: appController.blockInRoaming
@@ -261,6 +403,7 @@ Page {
             }
 
             Slider {
+                enabled: appController.serviceBuild
                 width: parent.width
                 label: qsTr("Delayed turn off: %1 min").arg(value)
                 minimumValue: 0
@@ -287,6 +430,7 @@ Page {
             }
 
             Slider {
+                enabled: appController.serviceBuild
                 width: parent.width
                 label: qsTr("Minimum battery level: %1%").arg(value)
                 minimumValue: 5
@@ -634,7 +778,13 @@ Page {
             Button {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: hotspotManager.isHotspotActive ? qsTr("Turn Hotspot OFF") : qsTr("Turn Hotspot ON")
-                onClicked: appController.toggleHotspotManual(!hotspotManager.isHotspotActive)
+                onClicked: {
+                    if (!appController.serviceBuild && !hotspotManager.isHotspotActive && hotspotManager.sandboxBlocked) {
+                        page.showHotspotErrorDialog("")
+                    } else {
+                        appController.toggleHotspotManual(!hotspotManager.isHotspotActive)
+                    }
+                }
             }
         }
     }

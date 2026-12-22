@@ -20,6 +20,8 @@ class HotspotManager : public QObject
     Q_PROPERTY(int tetheringClientsCount READ tetheringClientsCount NOTIFY tetheringClientsChanged)
     Q_PROPERTY(QString tetheringIdentifier READ tetheringIdentifier NOTIFY tetheringConfigChanged)
     Q_PROPERTY(QString tetheringPassphrase READ tetheringPassphrase NOTIFY tetheringConfigChanged)
+    Q_PROPERTY(bool sandboxBlocked READ isSandboxBlocked NOTIFY sandboxBlockedChanged)
+    Q_PROPERTY(QString lastDbusError READ lastDbusError NOTIFY lastDbusErrorChanged)
 
 public:
     explicit HotspotManager(QObject *parent = nullptr);
@@ -34,6 +36,8 @@ public:
     int tetheringClientsCount() const { return m_tetheringClients.size(); }
     QString tetheringIdentifier() const { return m_tetheringIdentifier; }
     QString tetheringPassphrase() const { return m_tetheringPassphrase; }
+    bool isSandboxBlocked() const { return m_sandboxBlocked; }
+    QString lastDbusError() const { return m_lastDbusError; }
 
 public slots:
     void setHotspotActive(bool active);
@@ -52,6 +56,8 @@ signals:
     void tetheringClientsChanged();
     void tetheringConfigChanged();
     void wifiClientConnectedChanged(bool connected);
+    void sandboxBlockedChanged(bool blocked);
+    void lastDbusErrorChanged(const QString &error);
 
 private slots:
     void onPropertyChanged(const QString &name, const QDBusVariant &value);
@@ -61,6 +67,9 @@ private slots:
 
 private:
     bool m_startFailureReported = false;
+    void setWifiTechPropertyAsync(const QString &name, const QVariant &value);
+    void markSandboxBlocked(const QString &dbusError);
+    void setLastDbusError(const QString &error);
     void enableWifiTetheringDbus();
     void restoreWifiStateIfNeeded();
     void scheduleWifiRestore(int delayMs);
@@ -72,6 +81,9 @@ private:
     bool m_wifiWasPowered = false;
     bool m_wifiStateRestored = false;
     bool m_targetHotspotState = false;
+    bool m_sandboxBlocked = false;
+    bool m_connectiondDenied = false;
+    QString m_lastDbusError;
     int m_watchdogRetryCount = 0;
     int m_wifiRestoreRetries = 0;
     qint64 m_lastStopTimestamp = 0;

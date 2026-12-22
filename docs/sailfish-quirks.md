@@ -1,4 +1,4 @@
-# Sailfish OS & SDK Quirks (Verified on Jolla Phone 2026 / SFOS 5.2.0.20)
+# Sailfish OS & SDK Quirks (Verified on Jolla Phone 2026 / SFOS 5.2.0.23 Finlayson)
 
 This file records hard-won platform facts verified directly on hardware so future changes never reintroduce solved bugs.
 
@@ -8,11 +8,12 @@ This file records hard-won platform facts verified directly on hardware so futur
 
 - **Permitted system D-Bus services** under `Permissions=Bluetooth;Internet`:
   - `org.bluez` (`GetManagedObjects`, `Connect`, `Disconnect`, `Properties.Set` for `Trusted`, `Adapter1.StartDiscovery`/`StopDiscovery`/`Powered`)
-  - `net.connman` (`Manager.GetProperties`, `GetTechnologies`, `GetTetheringClients`, `GetTetheringClientsDetails`, `TetheringClientsChanged`, `Technology.SetProperty` for `Powered`/`Tethering`/`TetheringPassphrase`)
+  - `net.connman` (`Manager.GetProperties`, `GetTechnologies`, `GetTetheringClients`, `GetTetheringClientsDetails`, `TetheringClientsChanged` — read-only; `Technology.SetProperty` for `Tethering` returns `net.connman.Error.PermissionDenied` inside Sailjail and for ordinary unprivileged callers)
   - `org.ofono`, `com.nokia.mce`, `com.nokia.time`
-- **`com.jolla.Connectiond` inside Sailjail:**
-  - Not part of `Bluetooth;Internet`; returns D-Bus error inside Sailjail.
-  - `HotspotManager` calls `startTethering`/`stopTethering` **asynchronously** via `QDBusPendingCallWatcher` (2s cap) and falls back to `net.connman.Technology` `SetProperty("Tethering", ...)` on error.
+- **`com.jolla.Connectiond` / `com.jolla.settings` inside Sailjail (verified on SFOS 5.2.0.23):**
+  - Neither `com.jolla.Connectiond` nor `com.jolla.settings` is exposed under `Bluetooth;Internet` (or any Harbour-permitted Sailjail permission); both return `org.freedesktop.DBus.Error.ServiceUnknown` inside Sailjail, while ConnMan `Technology.SetProperty("Tethering", ...)` returns `net.connman.Error.PermissionDenied`.
+  - Consequently, Jolla Store (Harbour) builds cannot programmatically toggle Wi-Fi Hotspot inside Sailjail. `HotspotManager` inspects reply errors via `QDBusPendingCallWatcher`, sets `sandboxBlocked`, stops retrying immediately, and surfaces an honest error/notification pointing users to the Top Menu toggle or the full GitHub Releases / OpenRepos build.
+  - Outside Sailjail (the full GitHub / OpenRepos user service), `HotspotManager` calls `com.jolla.Connectiond` `startTethering`/`stopTethering` **asynchronously** via `QDBusPendingCallWatcher` (2s cap) and falls back to `net.connman.Technology` `SetProperty("Tethering", ...)` on error.
 - **Cross-process UI ↔ Daemon IPC:**
   - `Base.permission` allows `org.sailfishos.coveraction.*` **signals** only, not method calls. Never add cross-process D-Bus method calls between UI and daemon.
 - **No `QProcess` / shells / root in Harbour:**

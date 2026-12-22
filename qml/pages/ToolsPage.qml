@@ -5,6 +5,13 @@ Page {
     id: toolsPage
     allowedOrientations: Orientation.All
 
+    function showHotspotErrorDialog(reason) {
+        var msg = (reason && reason.length > 0)
+                ? reason
+                : qsTr("Sailfish OS Sailjail sandbox (Jolla Store) blocks Wi-Fi Hotspot control. Use the Top Menu toggle, or install the full version from GitHub / OpenRepos.")
+        pageStack.push(hotspotErrorDialogComponent, { message: msg })
+    }
+
     // Used only by the screenshot mode (CARHOTSPOT_SHOTDIR in main.cpp).
     function devPrepare(step) {
         if (step === 3) {
@@ -12,6 +19,93 @@ Page {
         }
         console.log("ToolsPage devPrepare", step, "contentHeight", toolsFlickable.contentHeight,
                     "height", toolsFlickable.height, "contentY", toolsFlickable.contentY)
+    }
+
+    Connections {
+        target: appController
+        onDirectRpmReady: {
+            if ((toolsPage.status === PageStatus.Active || toolsPage.status === PageStatus.Activating) && url.length > 0) {
+                Qt.openUrlExternally(url)
+            }
+        }
+    }
+
+    Connections {
+        target: hotspotManager
+        onHotspotStartFailed: {
+            if (toolsPage.status === PageStatus.Active) {
+                toolsPage.showHotspotErrorDialog(reason)
+            }
+        }
+    }
+
+    Component {
+        id: hotspotErrorDialogComponent
+
+        Dialog {
+            id: hotspotErrorDialog
+            property string message: ""
+
+            SilicaFlickable {
+                anchors.fill: parent
+                contentHeight: dialogCol.height + Theme.paddingLarge
+
+                Column {
+                    id: dialogCol
+                    width: parent.width
+                    spacing: Theme.paddingMedium
+
+                    DialogHeader {
+                        title: qsTr("Hotspot unavailable")
+                        acceptText: qsTr("OK")
+                        cancelText: ""
+                    }
+
+                    Label {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: Theme.horizontalPageMargin
+                        anchors.rightMargin: Theme.horizontalPageMargin
+                        text: hotspotErrorDialog.message
+                        color: Theme.primaryColor
+                        font.pixelSize: Theme.fontSizeSmall
+                        wrapMode: Text.Wrap
+                    }
+
+                    Label {
+                        visible: appController.devicePackageTarget.length > 0
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: Theme.horizontalPageMargin
+                        anchors.rightMargin: Theme.horizontalPageMargin
+                        text: qsTr("Device target: %1").arg(appController.devicePackageTarget)
+                        color: Theme.secondaryHighlightColor
+                        font.pixelSize: Theme.fontSizeExtraSmall
+                        wrapMode: Text.Wrap
+                    }
+
+                    Button {
+                        visible: !appController.serviceBuild
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: qsTr("Download full version (GitHub)")
+                        onClicked: {
+                            appController.checkForUpdates(true)
+                            hotspotErrorDialog.accept()
+                        }
+                    }
+
+                    Button {
+                        visible: !appController.serviceBuild
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: qsTr("Open OpenRepos page")
+                        onClicked: {
+                            Qt.openUrlExternally(appController.openReposUrl)
+                            hotspotErrorDialog.accept()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     SilicaFlickable {
@@ -59,13 +153,26 @@ Page {
 
             Button {
                 anchors.horizontalCenter: parent.horizontalCenter
-                enabled: !bluetoothManager.isRestartingBluetooth
+                enabled: appController.serviceBuild && !bluetoothManager.isRestartingBluetooth
                 text: bluetoothManager.isRestartingBluetooth
                       ? qsTr("Restarting Bluetooth...")
                       : qsTr("Restart Bluetooth Subsystem")
                 onClicked: {
                     appController.restartBluetooth()
                 }
+            }
+
+            Label {
+                visible: !appController.serviceBuild
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: Theme.horizontalPageMargin
+                anchors.rightMargin: Theme.horizontalPageMargin
+                horizontalAlignment: Text.AlignHCenter
+                text: qsTr("Disabled in Jolla Store build due to Sailjail restrictions")
+                color: Theme.secondaryHighlightColor
+                wrapMode: Text.Wrap
+                font.pixelSize: Theme.fontSizeTiny
             }
 
             BusyIndicator {
@@ -83,33 +190,82 @@ Page {
                 text: qsTr("Recovering Bluetooth subsystem...")
             }
 
-            // Same notice as on the main page: this build has no background service.
+            // Same notice as on the main page: Jolla Store Sailjail blocks tethering & services.
             Column {
                 visible: !appController.serviceBuild
                 width: toolsPage.width - 2 * Theme.horizontalPageMargin
-                anchors.horizontalCenter: toolsPage.horizontalCenter
+                anchors.horizontalCenter: parent.horizontalCenter
                 spacing: Theme.paddingSmall
 
-                Label {
+                Rectangle {
                     width: parent.width
-                    text: qsTr("Background automation is available in the OpenRepos version")
-                    color: Theme.highlightColor
-                    font.pixelSize: Theme.fontSizeSmall
-                    wrapMode: Text.Wrap
-                }
+                    height: toolsNoticeCol.height + 2 * Theme.paddingMedium
+                    radius: Theme.paddingSmall
+                    color: Theme.rgba(Theme.highlightBackgroundColor, 0.12)
 
-                Label {
-                    width: parent.width
-                    text: qsTr("This version monitors the car while the app is running (also in background). The OpenRepos version adds a user service that starts on boot and works after the app is closed.")
-                    color: Theme.secondaryColor
-                    wrapMode: Text.Wrap
-                    font.pixelSize: Theme.fontSizeExtraSmall
-                }
+                    Column {
+                        id: toolsNoticeCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: Theme.paddingMedium
+                        spacing: Theme.paddingSmall
 
-                Button {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: qsTr("Open OpenRepos page")
-                    onClicked: Qt.openUrlExternally(appController.openReposUrl)
+                        Label {
+                            width: parent.width
+                            text: qsTr("Full automation requires the GitHub or OpenRepos build")
+                            color: Theme.highlightColor
+                            font.pixelSize: Theme.fontSizeSmall
+                            wrapMode: Text.Wrap
+                        }
+
+                        Label {
+                            width: parent.width
+                            text: qsTr("Jolla Store's Sailjail sandbox blocks Wi-Fi Hotspot toggling and background services. Install the full version from GitHub Releases or OpenRepos for 24/7 background monitoring and automatic Hotspot control.")
+                            color: Theme.secondaryColor
+                            wrapMode: Text.Wrap
+                            font.pixelSize: Theme.fontSizeExtraSmall
+                        }
+
+                        Label {
+                            width: parent.width
+                            visible: appController.devicePackageTarget.length > 0
+                            text: qsTr("Device target: %1").arg(appController.devicePackageTarget)
+                            color: Theme.secondaryHighlightColor
+                            wrapMode: Text.Wrap
+                            font.pixelSize: Theme.fontSizeTiny
+                        }
+
+                        Label {
+                            width: parent.width
+                            visible: appController.updateStatusText.length > 0
+                            text: appController.updateStatusText
+                            color: Theme.highlightColor
+                            wrapMode: Text.Wrap
+                            font.pixelSize: Theme.fontSizeTiny
+                        }
+
+                        Button {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            enabled: !appController.updateCheckBusy
+                            text: appController.updateCheckBusy
+                                  ? qsTr("Checking GitHub...")
+                                  : qsTr("Download full version (GitHub)")
+                            onClicked: appController.checkForUpdates(true)
+                        }
+
+                        Button {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: qsTr("Open GitHub Releases")
+                            onClicked: Qt.openUrlExternally(appController.githubReleasesUrl)
+                        }
+
+                        Button {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: qsTr("Open OpenRepos page")
+                            onClicked: Qt.openUrlExternally(appController.openReposUrl)
+                        }
+                    }
                 }
             }
 
@@ -131,7 +287,13 @@ Page {
             Button {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: hotspotManager.isHotspotActive ? qsTr("Turn Hotspot OFF") : qsTr("Turn Hotspot ON")
-                onClicked: appController.toggleHotspotManual(!hotspotManager.isHotspotActive)
+                onClicked: {
+                    if (!appController.serviceBuild && !hotspotManager.isHotspotActive && hotspotManager.sandboxBlocked) {
+                        toolsPage.showHotspotErrorDialog("")
+                    } else {
+                        appController.toggleHotspotManual(!hotspotManager.isHotspotActive)
+                    }
+                }
             }
 
             Row {
@@ -140,15 +302,30 @@ Page {
 
                 Button {
                     preferredWidth: (toolsPage.width - 2 * Theme.horizontalPageMargin - Theme.paddingMedium) / 2
+                    enabled: appController.serviceBuild
                     text: qsTr("Restart Hotspot")
                     onClicked: appController.restartHotspotManual()
                 }
 
                 Button {
                     preferredWidth: (toolsPage.width - 2 * Theme.horizontalPageMargin - Theme.paddingMedium) / 2
+                    enabled: appController.serviceBuild
                     text: qsTr("New Password")
                     onClicked: appController.rotateHotspotPassphrase()
                 }
+            }
+
+            Label {
+                visible: !appController.serviceBuild
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: Theme.horizontalPageMargin
+                anchors.rightMargin: Theme.horizontalPageMargin
+                horizontalAlignment: Text.AlignHCenter
+                text: qsTr("Disabled in Jolla Store build due to Sailjail restrictions")
+                color: Theme.secondaryHighlightColor
+                wrapMode: Text.Wrap
+                font.pixelSize: Theme.fontSizeTiny
             }
 
             Label {
@@ -254,6 +431,7 @@ Page {
             }
 
             TextSwitch {
+                enabled: appController.serviceBuild
                 text: qsTr("Auto-stop Hotspot on blocked client")
                 description: qsTr("Sailfish OS does not allow kicking individual Wi-Fi clients without root. Blocking a MAC sends an alert and, if enabled, stops the hotspot; use Restart Hotspot or New Password to drop unwanted clients immediately.")
                 checked: appController.autoStopOnBlockedClient
@@ -342,6 +520,77 @@ Page {
                     }
 
                     VerticalScrollDecorator { }
+                }
+            }
+
+            SectionHeader {
+                text: qsTr("Updates (GitHub)")
+            }
+
+            Label {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: Theme.horizontalPageMargin
+                anchors.rightMargin: Theme.horizontalPageMargin
+                wrapMode: Text.Wrap
+                color: Theme.secondaryColor
+                font.pixelSize: Theme.fontSizeExtraSmall
+                text: qsTr("Installed version: v%1").arg(typeof appVersion !== "undefined" ? appVersion : "")
+                      + (appController.devicePackageTarget.length > 0
+                         ? "\n" + qsTr("Device target: %1").arg(appController.devicePackageTarget)
+                         : "")
+            }
+
+            Label {
+                visible: appController.updateStatusText.length > 0
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: Theme.horizontalPageMargin
+                anchors.rightMargin: Theme.horizontalPageMargin
+                wrapMode: Text.Wrap
+                color: appController.updateAvailable ? Theme.highlightColor : Theme.secondaryHighlightColor
+                font.pixelSize: Theme.fontSizeExtraSmall
+                text: appController.updateStatusText
+                      + (appController.latestRpmFileName.length > 0
+                         ? "\n" + appController.latestRpmFileName
+                         : "")
+            }
+
+            Button {
+                anchors.horizontalCenter: parent.horizontalCenter
+                enabled: !appController.updateCheckBusy
+                text: appController.updateCheckBusy
+                      ? qsTr("Checking GitHub...")
+                      : qsTr("Check for Updates")
+                onClicked: appController.checkForUpdates(false)
+            }
+
+            Button {
+                visible: appController.updateAvailable || (!appController.serviceBuild && appController.latestDirectRpmUrl.length > 0)
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: qsTr("Download %1").arg(
+                          appController.latestVersion.length > 0
+                          ? ("v" + appController.latestVersion)
+                          : qsTr("latest release"))
+                onClicked: Qt.openUrlExternally(appController.latestDirectRpmUrl.length > 0
+                                                ? appController.latestDirectRpmUrl
+                                                : appController.githubReleasesUrl)
+            }
+
+            Row {
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: Theme.paddingMedium
+
+                Button {
+                    preferredWidth: (toolsPage.width - 2 * Theme.horizontalPageMargin - Theme.paddingMedium) / 2
+                    text: qsTr("Open GitHub Releases")
+                    onClicked: Qt.openUrlExternally(appController.githubReleasesUrl)
+                }
+
+                Button {
+                    preferredWidth: (toolsPage.width - 2 * Theme.horizontalPageMargin - Theme.paddingMedium) / 2
+                    text: qsTr("Open OpenRepos page")
+                    onClicked: Qt.openUrlExternally(appController.openReposUrl)
                 }
             }
         }

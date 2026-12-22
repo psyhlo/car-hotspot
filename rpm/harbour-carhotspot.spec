@@ -1,6 +1,6 @@
 Name:       harbour-carhotspot
 Summary:    Car Hotspot for Sailfish OS
-Version:    0.6.3
+Version:    0.6.4
 Release:    1
 License:    GPLv3
 URL:        https://github.com/psyhlo/car-hotspot
@@ -181,6 +181,11 @@ exit 0
 %endif
 
 %changelog
+* Tue Dec 22 2026 Milen <milen@github.com> - 0.6.4-1
+- Detect Sailjail sandbox tethering block cleanly (stop retrying immediately and notify user honestly in Jolla Store builds)
+- Add GitHub Releases update checker with smart architecture/SFOS RPM download selector alongside OpenRepos
+- Update Harbour notice card and add Updates (GitHub) section in Manual Control & Diagnostics
+
 * Wed Dec 09 2026 Milen <milen@github.com> - 0.6.3-1
 - Include full date (dd-MM-yyyy HH:mm:ss) in all activity log entries
 - Remove duplicate translation keys and complete 0.6.0-0.6.1 translations across all 32 additional languages

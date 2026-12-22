@@ -133,6 +133,38 @@
         <source>New password: %1</source>
         <translation>Нова парола: %1</translation>
     </message>
+    <message>
+        <source>Checking GitHub releases...</source>
+        <translation>Проверка на GitHub изданията...</translation>
+    </message>
+    <message>
+        <source>Update check failed (HTTP %1)</source>
+        <translation>Грешка при проверка за обновления (HTTP %1)</translation>
+    </message>
+    <message>
+        <source>Update check failed: %1</source>
+        <translation>Грешка при проверка за обновления: %1</translation>
+    </message>
+    <message>
+        <source>Invalid response from GitHub</source>
+        <translation>Невалиден отговор от GitHub</translation>
+    </message>
+    <message>
+        <source>Update available: v%1 (installed: v%2)</source>
+        <translation>Налично е обновление: v%1 (инсталирана: v%2)</translation>
+    </message>
+    <message>
+        <source>Up to date (v%1)</source>
+        <translation>Актуална версия (v%1)</translation>
+    </message>
+    <message>
+        <source>No release information found</source>
+        <translation>Няма информация за издание</translation>
+    </message>
+    <message>
+        <source>%1 connected — enable Hotspot from the Top Menu</source>
+        <translation>%1 е свързан — включете хотспота от горното меню</translation>
+    </message>
 </context>
 <context>
     <name>CoverPage</name>
@@ -496,6 +528,58 @@
         <source>Off by default (passive D-Bus mode). Enable only if your car does not connect to the phone automatically.</source>
         <translation>Изключено по подразбиране (пасивен D-Bus режим). Включете само ако колата не се свързва автоматично с телефона.</translation>
     </message>
+    <message>
+        <source>Full automation requires the GitHub or OpenRepos build</source>
+        <translation>Пълната автоматизация изисква версията от GitHub или OpenRepos</translation>
+    </message>
+    <message>
+        <source>Jolla Store's Sailjail sandbox blocks Wi-Fi Hotspot toggling and background services. Install the full version from GitHub Releases or OpenRepos for 24/7 background monitoring and automatic Hotspot control.</source>
+        <translation>Sailjail изолацията на Jolla Store блокира превключването на Wi-Fi хотспота и фоновите услуги. Инсталирайте пълната версия от GitHub Releases или OpenRepos за денонощен фонов контрол и автоматичен хотспот.</translation>
+    </message>
+    <message>
+        <source>Device target: %1</source>
+        <translation>Целеви пакет: %1</translation>
+    </message>
+    <message>
+        <source>Checking GitHub...</source>
+        <translation>Проверка в GitHub...</translation>
+    </message>
+    <message>
+        <source>Download full version (GitHub)</source>
+        <translation>Изтегли пълната версия (GitHub)</translation>
+    </message>
+    <message>
+        <source>Open GitHub Releases</source>
+        <translation>Отвори GitHub Releases</translation>
+    </message>
+    <message>
+        <source>Wi-Fi Hotspot blocked by Sailjail sandbox</source>
+        <translation>Wi-Fi хотспотът е блокиран от Sailjail изолацията</translation>
+    </message>
+    <message>
+        <source>Hotspot error</source>
+        <translation>Грешка с хотспота</translation>
+    </message>
+    <message>
+        <source>Sailfish OS Sailjail sandbox (Jolla Store) blocks Wi-Fi Hotspot control. Use the Top Menu toggle, or install the full version from GitHub / OpenRepos.</source>
+        <translation>Sailjail изолацията на Sailfish OS (Jolla Store) блокира управлението на Wi-Fi хотспота. Използвайте превключвателя в горното меню или инсталирайте пълната версия от GitHub / OpenRepos.</translation>
+    </message>
+    <message>
+        <source>Controls below that toggle Hotspot, Mobile Data, Bluetooth power, or background services are disabled in the Jolla Store build due to Sailjail restrictions.</source>
+        <translation>Контролите по-долу за хотспот, мобилни данни, захранване на Bluetooth и фонова услуга са деактивирани във версията за Jolla Store заради ограниченията на Sailjail.</translation>
+    </message>
+    <message>
+        <source>Disabled in Jolla Store build due to Sailjail restrictions</source>
+        <translation>Деактивирано във версията за Jolla Store заради ограниченията на Sailjail</translation>
+    </message>
+    <message>
+        <source>Hotspot unavailable</source>
+        <translation>Хотспотът е недостъпен</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>OK</translation>
+    </message>
 </context>
 <context>
     <name>ToolsPage</name>
@@ -648,6 +732,74 @@
     <message>
         <source>Keep a constant Hotspot BSSID (derived from Wi-Fi hardware MAC) so car head units reconnect faster. Applies on next Hotspot start.</source>
         <translation>Запазва постоянен BSSID на хотспота (базиран на хардуерния Wi-Fi MAC), за да се свързва колата по-бързо. Важи от следващото пускане на хотспота.</translation>
+    </message>
+    <message>
+        <source>Full automation requires the GitHub or OpenRepos build</source>
+        <translation>Пълната автоматизация изисква версията от GitHub или OpenRepos</translation>
+    </message>
+    <message>
+        <source>Jolla Store's Sailjail sandbox blocks Wi-Fi Hotspot toggling and background services. Install the full version from GitHub Releases or OpenRepos for 24/7 background monitoring and automatic Hotspot control.</source>
+        <translation>Sailjail изолацията на Jolla Store блокира превключването на Wi-Fi хотспота и фоновите услуги. Инсталирайте пълната версия от GitHub Releases или OpenRepos за денонощен фонов контрол и автоматичен хотспот.</translation>
+    </message>
+    <message>
+        <source>Device target: %1</source>
+        <translation>Целеви пакет: %1</translation>
+    </message>
+    <message>
+        <source>Checking GitHub...</source>
+        <translation>Проверка в GitHub...</translation>
+    </message>
+    <message>
+        <source>Download full version (GitHub)</source>
+        <translation>Изтегли пълната версия (GitHub)</translation>
+    </message>
+    <message>
+        <source>Open GitHub Releases</source>
+        <translation>Отвори GitHub Releases</translation>
+    </message>
+    <message>
+        <source>Updates (GitHub)</source>
+        <translation>Обновления (GitHub)</translation>
+    </message>
+    <message>
+        <source>Installed version: v%1</source>
+        <translation>Инсталирана версия: v%1</translation>
+    </message>
+    <message>
+        <source>Check for Updates</source>
+        <translation>Провери за обновления</translation>
+    </message>
+    <message>
+        <source>Download %1</source>
+        <translation>Изтегли %1</translation>
+    </message>
+    <message>
+        <source>latest release</source>
+        <translation>последното издание</translation>
+    </message>
+    <message>
+        <source>Wi-Fi Hotspot blocked by Sailjail sandbox</source>
+        <translation>Wi-Fi хотспотът е блокиран от Sailjail изолацията</translation>
+    </message>
+    <message>
+        <source>Hotspot error</source>
+        <translation>Грешка с хотспота</translation>
+    </message>
+    <message>
+        <source>Sailfish OS Sailjail sandbox (Jolla Store) blocks Wi-Fi Hotspot control. Use the Top Menu toggle, or install the full version from GitHub / OpenRepos.</source>
+        <translation>Sailjail изолацията на Sailfish OS (Jolla Store) блокира управлението на Wi-Fi хотспота. Използвайте превключвателя в горното меню или инсталирайте пълната версия от GitHub / OpenRepos.</translation>
+    </message>
+    <message>
+        <source>Disabled in Jolla Store build due to Sailjail restrictions</source>
+        <translation>Деактивирано във версията за Jolla Store заради ограниченията на Sailjail</translation>
+    </message>
+    <message>
+        <source>Hotspot unavailable</source>
+        <translation>Хотспотът е недостъпен</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>OK</translation>
     </message>
 </context>
 </TS>

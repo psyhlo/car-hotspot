@@ -26,16 +26,16 @@ static QVariantMap getWifiTechProperties(bool *ok = nullptr)
     return reply.isValid() ? reply.value() : QVariantMap();
 }
 
-static void setWifiTechPropertyAsync(const QString &name, const QVariant &value)
+static bool isConnectiondDeniedError(const QString &errorName)
 {
-    QDBusMessage msg = QDBusMessage::createMethodCall(
-        QStringLiteral("net.connman"),
-        QStringLiteral("/net/connman/technology/wifi"),
-        QStringLiteral("net.connman.Technology"),
-        QStringLiteral("SetProperty")
-    );
-    msg << name << QVariant::fromValue(QDBusVariant(value));
-    QDBusConnection::systemBus().asyncCall(msg);
+    return errorName == QLatin1String("org.freedesktop.DBus.Error.ServiceUnknown")
+        || errorName == QLatin1String("org.freedesktop.DBus.Error.AccessDenied");
+}
+
+static bool isConnmanPermissionError(const QString &errorName)
+{
+    return errorName == QLatin1String("net.connman.Error.PermissionDenied")
+        || errorName == QLatin1String("org.freedesktop.DBus.Error.AccessDenied");
 }
 
 static QVariantMap dbusArgToVariantMap(const QVariant &value)
@@ -130,6 +130,81 @@ bool HotspotManager::queryWifiPoweredState()
     return getWifiTechProperties().value(QStringLiteral("Powered"), false).toBool();
 }
 
+void HotspotManager::setLastDbusError(const QString &error)
+{
+    if (m_lastDbusError != error) {
+        m_lastDbusError = error;
+        emit lastDbusErrorChanged(m_lastDbusError);
+    }
+}
+
+void HotspotManager::markSandboxBlocked(const QString &dbusError)
+{
+    setLastDbusError(dbusError);
+    if (!m_sandboxBlocked) {
+        m_sandboxBlocked = true;
+        emit sandboxBlockedChanged(true);
+    }
+
+    if (m_targetHotspotState && !m_isHotspotActive) {
+        m_targetHotspotState = false;
+        m_watchdogRetryCount = 0;
+        if (m_wifiRestoreTimer && m_wifiRestoreTimer->isActive()) {
+            m_wifiRestoreTimer->stop();
+        }
+        QSettings settings(carhotspotSettingsFilePath(), QSettings::IniFormat);
+        if (settings.value(QStringLiteral("wifiStateNeedsRestoration"), false).toBool()) {
+            settings.setValue(QStringLiteral("wifiStateNeedsRestoration"), false);
+            settings.sync();
+        }
+        const QString nextStatus = QStringLiteral("Blocked by Sailjail sandbox");
+        if (m_statusMessage != nextStatus) {
+            m_statusMessage = nextStatus;
+            emit statusMessageChanged(m_statusMessage);
+        }
+        if (!m_startFailureReported) {
+            m_startFailureReported = true;
+            const QString reason = QStringLiteral(
+                "Sailfish OS Sailjail sandbox (Jolla Store) blocks Wi-Fi Hotspot control. "
+                "Use the Top Menu toggle, or install the full version from GitHub / OpenRepos.");
+            qWarning() << "HotspotManager:" << reason << "(" << dbusError << ")";
+            emit hotspotStartFailed(reason);
+        }
+    }
+}
+
+void HotspotManager::setWifiTechPropertyAsync(const QString &name, const QVariant &value)
+{
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        QStringLiteral("net.connman"),
+        QStringLiteral("/net/connman/technology/wifi"),
+        QStringLiteral("net.connman.Technology"),
+        QStringLiteral("SetProperty")
+    );
+    msg << name << QVariant::fromValue(QDBusVariant(value));
+    QDBusPendingCall call = QDBusConnection::systemBus().asyncCall(msg, 3000);
+    QDBusPendingCallWatcher *watcher = new QDBusPendingCallWatcher(call, this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, name]() {
+        if (watcher->isError()) {
+            const QString errName = watcher->error().name();
+            const QString errMsg = watcher->error().message();
+            const QString fullErr = errMsg.isEmpty()
+                ? errName
+                : (errName + QStringLiteral(": ") + errMsg);
+            qWarning() << "HotspotManager: ConnMan SetProperty(" << name << ") failed:" << fullErr;
+            setLastDbusError(fullErr);
+
+            if (isConnmanPermissionError(errName) && m_connectiondDenied) {
+                markSandboxBlocked(fullErr);
+            }
+        } else if (name == QLatin1String("Tethering") && m_sandboxBlocked) {
+            m_sandboxBlocked = false;
+            emit sandboxBlockedChanged(false);
+        }
+        watcher->deleteLater();
+    });
+}
+
 void HotspotManager::enableWifiTetheringDbus()
 {
     const QVariantMap props = getWifiTechProperties();
@@ -172,8 +247,18 @@ void HotspotManager::enableWifiTetheringDbus()
                 [this, watcher, fallbackEnableConnman]() {
             const bool failed = watcher->isError();
             if (failed) {
+                const QString errName = watcher->error().name();
+                const QString errMsg = watcher->error().message();
+                m_connectiondDenied = isConnectiondDeniedError(errName);
+                setLastDbusError(errMsg.isEmpty() ? errName : (errName + QStringLiteral(": ") + errMsg));
                 qDebug() << "HotspotManager: Connectiond startTethering unavailable ("
-                         << watcher->error().name() << "), falling back to ConnMan Tethering";
+                         << errName << "), falling back to ConnMan Tethering";
+            } else {
+                m_connectiondDenied = false;
+                if (m_sandboxBlocked) {
+                    m_sandboxBlocked = false;
+                    emit sandboxBlockedChanged(false);
+                }
             }
             watcher->deleteLater();
             if (failed && m_targetHotspotState && !m_isHotspotActive) {
@@ -329,8 +414,18 @@ void HotspotManager::setHotspotActive(bool active)
         connect(stopWatcher, &QDBusPendingCallWatcher::finished, this, [this, stopWatcher]() {
             const bool failed = stopWatcher->isError();
             if (failed) {
+                const QString errName = stopWatcher->error().name();
+                const QString errMsg = stopWatcher->error().message();
+                m_connectiondDenied = isConnectiondDeniedError(errName);
+                setLastDbusError(errMsg.isEmpty() ? errName : (errName + QStringLiteral(": ") + errMsg));
                 qDebug() << "HotspotManager: Connectiond stopTethering unavailable ("
-                         << stopWatcher->error().name() << "), falling back to ConnMan";
+                         << errName << "), falling back to ConnMan";
+            } else {
+                m_connectiondDenied = false;
+                if (m_sandboxBlocked) {
+                    m_sandboxBlocked = false;
+                    emit sandboxBlockedChanged(false);
+                }
             }
             stopWatcher->deleteLater();
             if (failed && !m_targetHotspotState) {
@@ -353,6 +448,15 @@ void HotspotManager::restoreWifiStateIfNeeded()
     // Guard 1: NEVER restore (turn off) Wi-Fi if Hotspot is currently active or being enabled!
     if (m_isHotspotActive || m_targetHotspotState) {
         qDebug() << "HotspotManager: restoreWifiStateIfNeeded skipped: Hotspot is currently active.";
+        return;
+    }
+
+    if (m_sandboxBlocked) {
+        QSettings settings(carhotspotSettingsFilePath(), QSettings::IniFormat);
+        if (settings.value("wifiStateNeedsRestoration", false).toBool()) {
+            settings.setValue("wifiStateNeedsRestoration", false);
+            settings.sync();
+        }
         return;
     }
 

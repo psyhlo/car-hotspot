@@ -15,6 +15,7 @@
 
 class QEvent;
 class QFileSystemWatcher;
+class QNetworkAccessManager;
 
 class AppController : public QObject
 {
@@ -27,6 +28,14 @@ class AppController : public QObject
     // lives with the application process itself.
     Q_PROPERTY(bool serviceBuild READ isServiceBuild CONSTANT)
     Q_PROPERTY(QString openReposUrl READ openReposUrl CONSTANT)
+    Q_PROPERTY(QString githubReleasesUrl READ githubReleasesUrl CONSTANT)
+    Q_PROPERTY(QString devicePackageTarget READ devicePackageTarget CONSTANT)
+    Q_PROPERTY(bool updateCheckBusy READ updateCheckBusy NOTIFY updateStateChanged)
+    Q_PROPERTY(bool updateAvailable READ updateAvailable NOTIFY updateStateChanged)
+    Q_PROPERTY(QString latestVersion READ latestVersion NOTIFY updateStateChanged)
+    Q_PROPERTY(QString latestDirectRpmUrl READ latestDirectRpmUrl NOTIFY updateStateChanged)
+    Q_PROPERTY(QString latestRpmFileName READ latestRpmFileName NOTIFY updateStateChanged)
+    Q_PROPERTY(QString updateStatusText READ updateStatusText NOTIFY updateStateChanged)
     Q_PROPERTY(bool allowMultipleDevices READ allowMultipleDevices WRITE setAllowMultipleDevices NOTIFY allowMultipleDevicesChanged)
     Q_PROPERTY(QStringList targetAddresses READ targetAddresses NOTIFY targetAddressesChanged)
     Q_PROPERTY(QVariantList selectedDevices READ selectedDevices NOTIFY selectedDevicesChanged)
@@ -61,6 +70,16 @@ public:
     // non-static READ members.
     bool isServiceBuild() const;
     QString openReposUrl() const;
+    QString githubReleasesUrl() const;
+    QString devicePackageTarget() const { return m_devicePackageTarget; }
+    bool updateCheckBusy() const { return m_updateCheckBusy; }
+    bool updateAvailable() const { return m_updateAvailable; }
+    QString latestVersion() const { return m_latestVersion; }
+    QString latestDirectRpmUrl() const { return m_latestDirectRpmUrl; }
+    QString latestRpmFileName() const { return m_latestRpmFileName; }
+    QString updateStatusText() const { return m_updateStatusText; }
+
+    Q_INVOKABLE void checkForUpdates(bool openDownloadWhenReady = false);
 
     // True when this process drives the automation: the background service, or the
     // application process while no service is running.
@@ -171,6 +190,8 @@ signals:
     void autoStopOnBlockedClientChanged(bool enabled);
     void fixedHotspotMacChanged(bool enabled);
     void logStatusChanged(const QString &log);
+    void updateStateChanged();
+    void directRpmReady(const QString &url, const QString &fileName);
 
 private slots:
     void onTargetConnectionChanged(bool connected);
@@ -192,6 +213,7 @@ private slots:
 private:
     void loadSettings();
     void saveSettings();
+    void detectDevicePackageTarget();
     void notifySettingsChanged();
     // Start/enable and stop/disable the user service through
     // org.freedesktop.systemd1 (Sailjail permission "User services" = AppLaunch).
@@ -307,6 +329,19 @@ private:
     bool m_autoStopOnBlockedClient = false;
     bool m_fixedHotspotMac = false;
     QString m_logStatus;
+
+    QNetworkAccessManager *m_networkManager = nullptr;
+    QString m_deviceArch;
+    QString m_deviceReleaseSuffix;
+    QString m_devicePackageTarget;
+    bool m_updateCheckBusy = false;
+    bool m_updateAvailable = false;
+    bool m_openDownloadAfterCheck = false;
+    QString m_latestVersion;
+    QString m_latestDirectRpmUrl;
+    QString m_latestRpmFileName;
+    QString m_latestHtmlUrl;
+    QString m_updateStatusText;
 };
 
 #endif // APPCONTROLLER_H

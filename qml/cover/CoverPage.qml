@@ -36,9 +36,22 @@ CoverBackground {
     }
 
     CoverActionList {
+        enabled: appController.serviceBuild
         CoverAction {
             iconSource: "image://theme/icon-m-wifi"
             onTriggered: appController.toggleHotspotManual(!hotspotManager.isHotspotActive)
+        }
+    }
+
+    CoverActionList {
+        enabled: !appController.serviceBuild
+        CoverAction {
+            iconSource: "image://theme/icon-m-refresh"
+            onTriggered: {
+                bluetoothManager.refreshDevices()
+                hotspotManager.checkStatus()
+                systemMonitor.refreshStatus()
+            }
         }
     }
 }
